@@ -54,5 +54,11 @@ button { cursor: pointer; }
 @media (max-width: 640px) { .flow-card { padding: 16px; } .eyebrow { letter-spacing: .18em; } .reveal-frame img { min-height: 280px; } .brand-header { min-height: 200px; padding: 18px 12px 20px; } .brand-emblem { height: 30px; } .brand-wordmark { font-size: 22px; } .brand-corner { top: 12px; } .brand-corner-left { left: 12px; } .brand-corner-right { right: 12px; } .brand-corner-left .engine-pill { padding: 7px 9px; font-size: 8px; } }
 @keyframes view-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .view-stage { animation: view-in .28s ease; }
-@media (prefers-reduced-motion: reduce) { .atelier-loader-emblem, .atelier-progress-fill, .breathing-mark, .atelier-phase, .view-stage { animation: none; } }
+.gem-spark { opacity: 0.55; transform-box: fill-box; transform-origin: center; }
+.is-active .gem-spark { opacity: 0.95; }
+button:hover .gem-spark, button:focus-visible .gem-spark { animation: gem-twinkle 1.15s ease-in-out infinite; }
+button:hover .gem-spark:nth-of-type(2), button:focus-visible .gem-spark:nth-of-type(2) { animation-delay: 0.18s; }
+button:hover .gem-spark:nth-of-type(3), button:focus-visible .gem-spark:nth-of-type(3) { animation-delay: 0.36s; }
+@keyframes gem-twinkle { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .atelier-loader-emblem, .atelier-progress-fill, .breathing-mark, .atelier-phase, .view-stage, .gem-spark { animation: none; } }
 :focus-visible { outline: 2px solid rgba(212, 175, 55, .85); outline-offset: 2px; }
