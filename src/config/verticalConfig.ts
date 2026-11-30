@@ -34,10 +34,10 @@ export const jwlrVerticalConfig = {
     { value: 'hidden-halo', label: 'Hidden Under-Gallery Halo Only' },
   ] satisfies VerticalOption[],
   budgetTiers: [
-    { value: 'atelier_entry', label: '$1,800–$2,800 CAD', min: 1800, max: 2800 },
-    { value: 'signature', label: '$2,800–$4,200 CAD', min: 2800, max: 4200 },
-    { value: 'heirloom', label: '$4,200–$6,500 CAD', min: 4200, max: 6500 },
-    { value: 'haute', label: '$6,500–$10,000+ CAD', min: 6500, max: 10000 },
+    { value: 'essential', label: 'Under $2,500 CAD', min: 0, max: 2499 },
+    { value: 'signature', label: '$2,500–$5,499 CAD', min: 2500, max: 5499 },
+    { value: 'heirloom', label: '$5,500–$11,999 CAD', min: 5500, max: 11999 },
+    { value: 'haute', label: '$12,000+ CAD', min: 12000, max: 100000 },
   ],
   municipalities: [
     'Greater Victoria / Saanich / Westshore', 'Nanaimo / Central Island', 'Courtenay / Comox',

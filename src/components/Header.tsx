@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Gem, KeyRound, Menu, Palette, RotateCcw, X } from 'lucide-react';
 
-export type View = 'studio' | 'generating' | 'reveal' | 'client_dashboard' | 'client_confirmed' | 'client_pieces_gallery' | 'jeweler_portal' | 'jeweler_work_order' | 'jeweler_outbound' | 'not_found';
+export type View = 'studio' | 'generating' | 'reveal' | 'client_dashboard' | 'client_confirmed' | 'client_pieces_gallery' | 'jeweler_portal' | 'jeweler_work_order' | 'jeweler_outbound' | 'refund_policy' | 'privacy' | 'terms' | 'not_found';
 
 const DEV_MODE = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
 

@@ -1,6 +1,5 @@
 import { getSupabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
-  clientPlatformFeeFor,
   jewelerPlatformFeeFor,
   type Commission,
   type CommissionConfig,
@@ -55,6 +54,10 @@ type LeadRow = {
   jeweler_phone: string | null;
   created_at: string | null;
   updated_at: string | null;
+  quote_needs_reapproval?: boolean | null;
+  client_reapproved?: boolean | null;
+  partner_response?: string | null;
+  partner_verified_at?: string | null;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -164,7 +167,7 @@ export const rowToCommission = (row: LeadRow): Commission | null => {
     bench_notes: row.bench_notes || '',
     bench_amount: bench,
     jeweler_platform_fee: bench == null ? null : jewelerPlatformFeeFor(bench),
-    client_platform_fee: base == null ? null : clientPlatformFeeFor(base),
+    client_platform_fee: bench == null || base == null ? null : base - bench,
     base_price: base,
     platform_fee: asNumber(row.platform_fee),
     total_quote: total,
@@ -178,6 +181,10 @@ export const rowToCommission = (row: LeadRow): Commission | null => {
     jeweler_address: row.jeweler_address,
     jeweler_phone: row.jeweler_phone,
     deposit_paid_timestamp: null,
+    quote_needs_reapproval: Boolean(row.quote_needs_reapproval),
+    client_reapproved: Boolean(row.client_reapproved),
+    partner_response: row.partner_response ?? null,
+    partner_verified_at: row.partner_verified_at ?? null,
     created_at: row.created_at || new Date().toISOString(),
     updated_at: row.updated_at || row.created_at || new Date().toISOString(),
   };
@@ -202,7 +209,11 @@ export const submitBrief = async (commission: Commission): Promise<SyncResult> =
 export const updateBriefAsPartner = async (commission: Commission): Promise<SyncResult> => {
   const client = getSupabase();
   if (!client || !isSupabaseConfigured) return skipped;
-  const { data, error } = await client.from('bespoke_leads').update(quoteFields(commission)).eq('id', commission.id).select('id');
+  const extended = { ...quoteFields(commission), quote_needs_reapproval: Boolean(commission.quote_needs_reapproval), client_reapproved: Boolean(commission.client_reapproved), partner_response: commission.partner_response ?? null, partner_verified_at: commission.partner_verified_at ?? null };
+  let { data, error } = await client.from('bespoke_leads').update(extended).eq('id', commission.id).select('id');
+  if (error && /column/i.test(error.message)) {
+    ({ data, error } = await client.from('bespoke_leads').update(quoteFields(commission)).eq('id', commission.id).select('id'));
+  }
   if (error) return { ok: false, reason: `The quote was not saved to the atelier network. ${error.message}` };
   if (!data?.length) return { ok: false, reason: 'Sign in as a partner before sending a quote. The network did not keep this change.' };
   return { ok: true };
@@ -240,6 +251,16 @@ export const selectOwnWindow = async (id: string, windowId: string): Promise<Bri
   return briefFromRpc(data);
 };
 
+export const fetchPartnerContact = async (id: string): Promise<{ name: string; phone: string; email: string } | null> => {
+  const client = getSupabase();
+  if (!client || !isSupabaseConfigured) return null;
+  const { data, error } = await client.rpc('partner_contact', { p_id: id });
+  if (error || !data || typeof data !== 'object') return null;
+  const row = data as { client_name?: string; client_phone?: string; client_email?: string };
+  if (!row.client_name && !row.client_phone && !row.client_email) return null;
+  return { name: row.client_name || 'Private client', phone: row.client_phone || '', email: row.client_email || '' };
+};
+
 export const recordOwnDeposit = async (id: string, windowId: string): Promise<BriefResult> => {
   const client = getSupabase();
   if (!client || !isSupabaseConfigured) return { ...skipped, reason: skipped.reason };
@@ -251,9 +272,14 @@ export const recordOwnDeposit = async (id: string, windowId: string): Promise<Br
 export const fetchRemoteCommissions = async (): Promise<Commission[] | null> => {
   const client = getSupabase();
   if (!client) return null;
-  const { data, error } = await client.from('bespoke_leads').select('*').order('updated_at', { ascending: false }).limit(100);
-  if (error || !data) return null;
-  return (data as LeadRow[]).flatMap((row) => {
+  const partnerColumns = 'id,commission_id,category,configuration,prompt,estimate,render_label,generated_image,reference_image,status,bench_notes,bench_amount,platform_fee,total_quote,consultation_windows,selected_window,deposit_status,deposit_amount,production_ledger_amount,jeweler_name,jeweler_craftsman,jeweler_address,jeweler_phone,preferred_region,created_at,updated_at';
+  const withBooking = `${partnerColumns},quote_needs_reapproval,client_reapproved,partner_response,partner_verified_at`;
+  const first = await client.from('bespoke_leads').select(withBooking).order('updated_at', { ascending: false }).limit(100);
+  const second = first.error && /column/i.test(first.error.message)
+    ? await client.from('bespoke_leads').select(partnerColumns).order('updated_at', { ascending: false }).limit(100)
+    : first;
+  if (second.error || !second.data) return null;
+  return (second.data as unknown as LeadRow[]).flatMap((row) => {
     const commission = rowToCommission(row);
     return commission ? [commission] : [];
   });

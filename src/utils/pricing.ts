@@ -13,6 +13,24 @@ export type MetalOption = {
   cadFee: number;
 };
 
+/**
+ * Per-metal retail and bench baselines for a Vancouver Island bespoke piece.
+ * Markup is on melt plus the family casting allowance. CAD and bench hours rise
+ * with the alloy: silver is the light bench, 14k is the studio default, and
+ * platinum carries a longer bench because it is slower to work.
+ */
+export const atelierMetals: MetalOption[] = [
+  { label: '925 Sterling Silver', family: 'Silver', rate: 1.97, densityFactor: 1, metalMarkup: 1.8, benchRate: 85, benchHours: 3, cadFee: 170 },
+  { label: '10k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.15, metalMarkup: 1.7, benchRate: 100, benchHours: 3, cadFee: 180 },
+  { label: '10k White Gold', family: 'Gold', rate: 166.85, densityFactor: 1.15, metalMarkup: 1.7, benchRate: 100, benchHours: 3, cadFee: 180 },
+  { label: '14k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 1.46, benchRate: 120, benchHours: 3.5, cadFee: 200 },
+  { label: '14k White Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 1.46, benchRate: 120, benchHours: 3.5, cadFee: 200 },
+  { label: '14k Rose Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 1.46, benchRate: 120, benchHours: 3.5, cadFee: 200 },
+  { label: '18k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.55, metalMarkup: 2.1, benchRate: 150, benchHours: 4, cadFee: 260 },
+  // TODO(owner): platinum melt is still below 18k gold at a heavy solid weight; the longer bench is what keeps the same design above 18k. Verify with a jeweler quote before relying on it.
+  { label: '950 Platinum', family: 'Platinum', rate: 60, densityFactor: 2.14, metalMarkup: 2.15, benchRate: 220, benchHours: 7, cadFee: 560 },
+];
+
 export type BackConstruction = 'hollow' | 'solid';
 
 export type RingStyle = 'delicate' | 'heavy';
@@ -114,25 +132,23 @@ export type QuoteSettlement = {
   balanceDue: number;
 };
 
-/** GST and PST are each calculated on the pre-tax amount. The two payments together equal the tax-inclusive total. */
+/**
+ * GST and PST on a pre-tax estimate, used only to build the private budget range.
+ * The client deposit is not a percentage of this number. It comes from computeBooking.
+ */
 export const quoteSettlement = (preTaxQuote: number): QuoteSettlement => {
   const quote = Math.max(0, Math.round(preTaxQuote));
   const gst = Math.round(quote * BC_GST_RATE);
   const pst = Math.round(quote * BC_PST_RATE);
   const totalWithTax = quote + gst + pst;
-  const depositPreTax = Math.round(quote * 0.14);
-  const depositGst = Math.round(depositPreTax * BC_GST_RATE);
-  const depositPst = Math.round(depositPreTax * BC_PST_RATE);
-  const dueNow = depositPreTax + depositGst + depositPst;
-  return { quote, gst, pst, totalWithTax, depositPreTax, depositGst, depositPst, dueNow, balanceDue: totalWithTax - dueNow };
+  return { quote, gst, pst, totalWithTax, depositPreTax: 0, depositGst: 0, depositPst: 0, dueNow: 0, balanceDue: totalWithTax };
 };
 
 /** One indicative range for the studio tier, the ledger, and the concept results. */
 export const indicativeTotals = (estimate: Pick<Estimate, 'total' | 'totalWithTax' | 'maxEstimate'>) => {
   const low = estimate.totalWithTax;
   const high = quoteSettlement(estimate.maxEstimate).totalWithTax;
-  const deposit = quoteSettlement(estimate.total).dueNow;
-  return { low, high, deposit };
+  return { low, high, deposit: 0 };
 };
 
 const stoneConfig: Record<string, { oneCaratCad: number; category: 'semi-precious' | 'lab' | 'natural' | 'precious-color' | 'none' }> = {
@@ -201,33 +217,43 @@ export const computeAccentStoneFee = (accent: AccentStoneConfig, centerStoneType
 
 export type StudyEstimate = { studyIndex: number; estimate: Estimate };
 
+/** Below this pre-tax floor the studio asks the client to adjust the brief instead of sending it. */
+export const MIN_PROJECT_FLOOR_CENTS = 45000;
+
+export const belowProjectFloor = (preTaxDollars: number): boolean => Math.round(preTaxDollars * 100) < MIN_PROJECT_FLOOR_CENTS;
+
 const budgetLimits: Record<string, number> = {
-  '$1,800–$2,800 CAD': 2800,
-  '$2,800–$4,200 CAD': 4200,
-  '$4,200–$6,500 CAD': 6500,
-  '$6,500–$10,000+ CAD': 100000,
+  'Under $2,500 CAD': 2499,
+  '$2,500–$5,499 CAD': 5499,
+  '$5,500–$11,999 CAD': 11999,
+  '$12,000+ CAD': 100000,
 };
 
 const budgetMinLimits: Record<string, number> = {
-  '$1,800–$2,800 CAD': 0,
-  '$2,800–$4,200 CAD': 2800,
-  '$4,200–$6,500 CAD': 4200,
-  '$6,500–$10,000+ CAD': 6500,
+  'Under $2,500 CAD': 0,
+  '$2,500–$5,499 CAD': 2500,
+  '$5,500–$11,999 CAD': 5500,
+  '$12,000+ CAD': 12000,
 };
 
 const budgetOrder: string[] = [
-  '$1,800–$2,800 CAD',
-  '$2,800–$4,200 CAD',
-  '$4,200–$6,500 CAD',
-  '$6,500–$10,000+ CAD',
+  'Under $2,500 CAD',
+  '$2,500–$5,499 CAD',
+  '$5,500–$11,999 CAD',
+  '$12,000+ CAD',
 ];
 
-export const tierForFloor = (floor: number): string => {
-  if (floor < 2800) return budgetOrder[0];
-  if (floor < 4200) return budgetOrder[1];
-  if (floor < 6500) return budgetOrder[2];
-  return budgetOrder[3];
+export type LockedTier = { key: string; name: string };
+
+/** Live tier from the pricing-engine floor. Bands are dollars, not the old $1,800–$2,800 list. */
+export const autoLockedTier = (floor: number): LockedTier => {
+  if (floor < 2500) return { key: budgetOrder[0], name: 'Essential Bespoke' };
+  if (floor < 5500) return { key: budgetOrder[1], name: 'Signature Atelier' };
+  if (floor < 12000) return { key: budgetOrder[2], name: 'Heirloom Reserve' };
+  return { key: budgetOrder[3], name: 'High Jewelry' };
 };
+
+export const tierForFloor = (floor: number): string => autoLockedTier(floor).key;
 
 export const autoBumpBudgetTier = (floor: number): string => tierForFloor(floor);
 
@@ -235,10 +261,10 @@ export const getBudgetLimit = (tier: string): number => budgetLimits[tier] ?? 25
 export const getBudgetMin = (tier: string): number => budgetMinLimits[tier] ?? 0;
 
 export const tierNames: Record<string, string> = {
-  '$1,800–$2,800 CAD': 'Essential Bespoke',
-  '$2,800–$4,200 CAD': 'Signature Atelier',
-  '$4,200–$6,500 CAD': 'Heirloom Reserve',
-  '$6,500–$10,000+ CAD': 'High Jewelry',
+  'Under $2,500 CAD': 'Essential Bespoke',
+  '$2,500–$5,499 CAD': 'Signature Atelier',
+  '$5,500–$11,999 CAD': 'Heirloom Reserve',
+  '$12,000+ CAD': 'High Jewelry',
 };
 
 export const generateTierNote = (minEstimate: number, maxEstimate: number, selectedTier: string): string => {
@@ -480,6 +506,7 @@ const ringWeightClassFor = (input: PricingInput): RingWeightClass => {
 };
 
 const ringWeightFor = (metal: MetalOption, weightClass: RingWeightClass): number => {
+  // TODO(owner): platinum floors are below 18k gold at every weight; verify with a jeweler quote before relying on them.
   if (metal.family === 'Platinum') return weightClass === 'delicate' ? 7.5 : weightClass === 'heavy-hollow' ? 12.5 : 22;
   return weightClass === 'delicate' ? 4.5 : weightClass === 'heavy-hollow' ? 8 : 14.5;
 };
@@ -581,9 +608,11 @@ const computeLineItems = (input: PricingInput): LineItems => {
   if (input.category === 'Pendant / Medallion') weight += 0.3;
   if (tier.level >= 2) weight += 0.8;
   if (noStone && input.category !== 'Chain Only') weight += 1.2;
+  const ringSize = Number.parseFloat(input.size ?? '7') || 7;
+  const halfSizesOverSeven = input.category === 'Ring' ? Math.max(0, (ringSize - 7) / 0.5) : 0;
   if (input.category === 'Ring') {
     const weightClass = ringWeightClassFor(input);
-    weight = ringWeightFor(input.metal, weightClass) * (1 + Math.max(0, (Number.parseFloat(input.size ?? '7.0') || 7) - 7) / 0.5 * 0.03);
+    weight = ringWeightFor(input.metal, weightClass);
   }
   weight = Number((weight + chainWeight).toFixed(1));
 
@@ -591,7 +620,8 @@ const computeLineItems = (input: PricingInput): LineItems => {
   const materialCost = weight * purity * spotCadPerGram(input.metal);
   const castingAllowance = input.metal.family === 'Silver' ? 40 : input.metal.family === 'Platinum' ? 240 : 175;
   const metalCost = Math.round(materialCost);
-  const metalRetail = Math.round(materialCost * input.metal.metalMarkup + castingAllowance);
+  const metalBaseFloor = Math.round(materialCost * input.metal.metalMarkup + castingAllowance);
+  const metalRetail = halfSizesOverSeven > 0 ? Math.round(metalBaseFloor * (1 + halfSizesOverSeven * 0.03)) : metalBaseFloor;
   const chainMaterial = chainWeight * purity * spotCadPerGram(input.metal);
   const chainRetail = chainWeight > 0 ? Math.round(chainMaterial * input.metal.metalMarkup) : 0;
 
@@ -690,7 +720,7 @@ export const calculateEstimateForStudy = (input: PricingInput, studyIndex: numbe
   const noteSpecifiedAccentFee = items.noteSpecifiedAccentFee;
 
   const minEstimate = total;
-  const maxEstimate = Math.round(minEstimate * 1.2);
+  const maxEstimate = Math.round(minEstimate * 1.28);
 
   return {
     weight: items.weight,

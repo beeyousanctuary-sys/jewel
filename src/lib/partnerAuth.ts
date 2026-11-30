@@ -5,22 +5,24 @@ import { getSupabase, isSupabaseConfigured } from '@/lib/supabase';
 export type PartnerAccess = {
   status: 'unconfigured' | 'loading' | 'signed_out' | 'partner' | 'denied';
   email: string | null;
+  role: 'partner' | 'admin' | null;
 };
 
-const partnerRole = (user: User | null | undefined): boolean => {
+const roleOf = (user: User | null | undefined): 'partner' | 'admin' | null => {
   const role = user?.app_metadata?.role;
-  return role === 'partner' || role === 'admin';
+  return role === 'admin' || role === 'partner' ? role : null;
 };
 
 const accessForUser = (user: User | null): PartnerAccess => {
-  if (!user) return { status: 'signed_out', email: null };
-  if (!partnerRole(user)) return { status: 'denied', email: user.email ?? null };
-  return { status: 'partner', email: user.email ?? null };
+  if (!user) return { status: 'signed_out', email: null, role: null };
+  const role = roleOf(user);
+  if (!role) return { status: 'denied', email: user.email ?? null, role: null };
+  return { status: 'partner', email: user.email ?? null, role };
 };
 
 export const usePartnerAccess = (): PartnerAccess => {
   const [access, setAccess] = useState<PartnerAccess>(() => (
-    isSupabaseConfigured ? { status: 'loading', email: null } : { status: 'unconfigured', email: null }
+    isSupabaseConfigured ? { status: 'loading', email: null, role: null } : { status: 'unconfigured', email: null, role: null }
   ));
 
   useEffect(() => {
