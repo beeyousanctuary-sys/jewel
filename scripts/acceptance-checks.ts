@@ -3,6 +3,8 @@ import { decideRender, addCreditPack } from '../src/utils/renderQuota';
 import { briefForPartner } from '../src/lib/partnerBrief';
 import { calculateEstimate, autoLockedTier, belowProjectFloor, MIN_PROJECT_FLOOR_CENTS, atelierMetals, BASELINE_SPOT_CAD_PER_OZ, type MetalOption } from '../src/utils/pricing';
 import { acceptWeeklySpot, plausibleSpot } from '../src/utils/metalSpots';
+import { stoneFaceMm } from '../src/utils/stoneScale';
+import { compileStrictJewelryPrompt } from '../src/utils/promptCompiler';
 import { defaultAccentStones, type Commission } from '../src/store/commissionStore';
 
 const assert = (label: string, actual: unknown, expected: unknown) => {
@@ -142,6 +144,34 @@ assert('quarter move kept', acceptWeeklySpot(5000, 6250), true);
 assert('large move rejected', acceptWeeklySpot(5000, 6300), false);
 assert('implausible gold rejected', plausibleSpot('XAU', 50), false);
 
+assert('0.5 ct round mm', stoneFaceMm('Round Brilliant', 0.5).lengthMm, 5.2);
+assert('1 ct round mm', stoneFaceMm('Round', 1).lengthMm, 6.5);
+assert('2 ct round mm', stoneFaceMm('Round Brilliant', 2).lengthMm, 8.2);
+const scalePrompt = (carat: string) => compileStrictJewelryPrompt({
+  category: 'Ring',
+  metal: alloy('14k Yellow Gold'),
+  stoneType: 'Lab-Grown Diamond',
+  carat,
+  budget: 'Under $2,500 CAD',
+  motif: '',
+  size: '7.0',
+  shape: 'Round Brilliant',
+  gemstoneArrangement: 'center-and-accents',
+  ringStyle: 'delicate',
+  accentStones: { ...defaultAccentStones, enabled: true, count: 2, size: 'medium', variety: 'Royal Ceylon Sapphire' },
+});
+for (const [carat, mm] of [['0.5 ct', '5.2'], ['1.0 ct', '6.5'], ['2.0 ct', '8.2']] as const) {
+  const compiled = scalePrompt(carat);
+  if (!compiled.positive.includes(`${mm} mm across`)) throw new Error(`${carat} prompt missing ${mm} mm`);
+  if (!compiled.positive.includes('times the band width')) throw new Error(`${carat} prompt missing the band ratio`);
+  if (!compiled.positive.includes('delicate band 1.8 mm wide')) throw new Error(`${carat} prompt missing the band width`);
+  if (!compiled.positive.includes('each 2.4 mm')) throw new Error(`${carat} prompt missing accent millimetres`);
+  if (!compiled.positive.includes('clearly smaller than the center stone')) throw new Error(`${carat} prompt missing the accent comparison`);
+  if (!compiled.negative.includes('oversized center stone')) throw new Error(`${carat} negative missing the scale ban`);
+}
+const halfPrompt = scalePrompt('0.5 ct').positive;
+const onePrompt = scalePrompt('1.0 ct').positive;
+
 const piece = (label: string, input: Parameters<typeof calculateEstimate>[0]) => {
   const estimate = calculateEstimate(input);
   return { label, floor: estimate.total, ceiling: estimate.maxEstimate, tier: autoLockedTier(estimate.total).name };
@@ -181,5 +211,7 @@ console.log(JSON.stringify({
   goldPlus10: { floor: goldHigher.total, ceiling: goldHigher.maxEstimate, metal: goldHigher.metalRetail, baselineMetal: gold.metalRetail },
   silver: { floor: silver.total, ceiling: silver.maxEstimate, tier: autoLockedTier(silver.total).name },
   representative,
+  promptHalf: halfPrompt.match(/Center stone:[^.]*\.[^.]*\.[^.]*\./)?.[0] ?? halfPrompt,
+  promptOne: onePrompt.match(/Center stone:[^.]*\.[^.]*\.[^.]*\./)?.[0] ?? onePrompt,
 }, null, 2));
 console.log('acceptance checks passed');
