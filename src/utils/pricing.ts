@@ -117,6 +117,35 @@ export type Estimate = {
  */
 export const METAL_SPOT_CAD_PER_GRAM = { gold: 166.85, silver: 1.97, platinum: 60.0 } as const;
 export const METAL_SPOT_AS_OF = '2026-11-30';
+/** Troy ounce used to turn the weekly CAD-per-ounce print into the gram spot the engine already uses. */
+export const TROY_OUNCE_GRAMS = 31.1035;
+/**
+ * Baseline CAD per troy ounce captured with the 30 Nov 2026 tuning.
+ * A later print scales only the melt: gram spot × (latest ounce / this ounce).
+ * At these baselines the blueprint samples stay on $2,478 and $480.
+ */
+export const BASELINE_SPOT_CAD_PER_OZ = {
+  XAU: METAL_SPOT_CAD_PER_GRAM.gold * TROY_OUNCE_GRAMS,
+  XAG: METAL_SPOT_CAD_PER_GRAM.silver * TROY_OUNCE_GRAMS,
+  XPT: METAL_SPOT_CAD_PER_GRAM.platinum * TROY_OUNCE_GRAMS,
+} as const;
+export type MetalSpotCode = keyof typeof BASELINE_SPOT_CAD_PER_OZ;
+export type MetalSpotMap = Partial<Record<MetalSpotCode, number>>;
+
+const familySpotCode = (family: MetalOption['family']): { code: MetalSpotCode; name: 'gold' | 'silver' | 'platinum' } => {
+  if (family === 'Platinum') return { code: 'XPT', name: 'platinum' };
+  if (family === 'Silver') return { code: 'XAG', name: 'silver' };
+  return { code: 'XAU', name: 'gold' };
+};
+
+/** Melt in CAD per gram. Missing or unusable prints fall back to the tuning baseline. */
+export const gramSpotFor = (family: MetalOption['family'], spots?: MetalSpotMap | null): number => {
+  const { code, name } = familySpotCode(family);
+  const baselineGram = METAL_SPOT_CAD_PER_GRAM[name];
+  const latest = spots?.[code];
+  if (latest == null || !Number.isFinite(latest) || latest <= 0) return baselineGram;
+  return baselineGram * (latest / BASELINE_SPOT_CAD_PER_OZ[code]);
+};
 export const BC_GST_RATE = 0.05;
 export const BC_PST_RATE = 0.07;
 
@@ -586,13 +615,9 @@ const alloyPurityFor = (metal: MetalOption): number => {
   return 0.585;
 };
 
-const spotCadPerGram = (metal: MetalOption): number => {
-  if (metal.family === 'Platinum') return METAL_SPOT_CAD_PER_GRAM.platinum;
-  if (metal.family === 'Silver') return METAL_SPOT_CAD_PER_GRAM.silver;
-  return METAL_SPOT_CAD_PER_GRAM.gold;
-};
+const spotCadPerGram = (metal: MetalOption, spots?: MetalSpotMap | null): number => gramSpotFor(metal.family, spots);
 
-const computeLineItems = (input: PricingInput): LineItems => {
+const computeLineItems = (input: PricingInput, spots?: MetalSpotMap | null): LineItems => {
   const parsedTextFeatures = parseTextFeatures(input.motif);
   const noStone = isNoStone(input.stoneType);
   const stoneCfg = stoneConfig[input.stoneType] ?? stoneConfig['None (Solid Metalwork / No Gemstones)'];
@@ -617,12 +642,12 @@ const computeLineItems = (input: PricingInput): LineItems => {
   weight = Number((weight + chainWeight).toFixed(1));
 
   const purity = alloyPurityFor(input.metal);
-  const materialCost = weight * purity * spotCadPerGram(input.metal);
+  const materialCost = weight * purity * spotCadPerGram(input.metal, spots);
   const castingAllowance = input.metal.family === 'Silver' ? 40 : input.metal.family === 'Platinum' ? 240 : 175;
   const metalCost = Math.round(materialCost);
   const metalBaseFloor = Math.round(materialCost * input.metal.metalMarkup + castingAllowance);
   const metalRetail = halfSizesOverSeven > 0 ? Math.round(metalBaseFloor * (1 + halfSizesOverSeven * 0.03)) : metalBaseFloor;
-  const chainMaterial = chainWeight * purity * spotCadPerGram(input.metal);
+  const chainMaterial = chainWeight * purity * spotCadPerGram(input.metal, spots);
   const chainRetail = chainWeight > 0 ? Math.round(chainMaterial * input.metal.metalMarkup) : 0;
 
   const caratIsAccentPave = input.carat === 'Accent Pavé Only';
@@ -698,13 +723,13 @@ export const exponentialStonePrice = (oneCaratBase: number, caratValue: number):
   return oneCaratBase * Math.pow(caratValue, 1.35);
 };
 
-export const calculateMinimumBaseline = (input: PricingInput): number => computeLineItems(input).total;
+export const calculateMinimumBaseline = (input: PricingInput, spots?: MetalSpotMap | null): number => computeLineItems(input, spots).total;
 
-export const calculateEstimate = (input: PricingInput): Estimate => calculateEstimateForStudy(input, 0);
+export const calculateEstimate = (input: PricingInput, spots?: MetalSpotMap | null): Estimate => calculateEstimateForStudy(input, 0, spots);
 
-export const calculateEstimateForStudy = (input: PricingInput, studyIndex: number): Estimate => {
+export const calculateEstimateForStudy = (input: PricingInput, studyIndex: number, spots?: MetalSpotMap | null): Estimate => {
   void studyMultipliers[studyIndex];
-  const items = computeLineItems(input);
+  const items = computeLineItems(input, spots);
   const budgetLimit = getBudgetLimit(input.budget);
   const settlement = quoteSettlement(items.total);
   const isOverBudget = settlement.totalWithTax > budgetLimit;

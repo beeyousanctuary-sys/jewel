@@ -1,7 +1,8 @@
 import { computeBooking, reconcileAtSigning, FEE_CONFIG } from '../src/utils/commissionMath';
 import { decideRender, addCreditPack } from '../src/utils/renderQuota';
 import { briefForPartner } from '../src/lib/partnerBrief';
-import { calculateEstimate, autoLockedTier, belowProjectFloor, MIN_PROJECT_FLOOR_CENTS, atelierMetals, type MetalOption } from '../src/utils/pricing';
+import { calculateEstimate, autoLockedTier, belowProjectFloor, MIN_PROJECT_FLOOR_CENTS, atelierMetals, BASELINE_SPOT_CAD_PER_OZ, type MetalOption } from '../src/utils/pricing';
+import { acceptWeeklySpot, plausibleSpot } from '../src/utils/metalSpots';
 import { defaultAccentStones, type Commission } from '../src/store/commissionStore';
 
 const assert = (label: string, actual: unknown, expected: unknown) => {
@@ -86,6 +87,61 @@ assert('silver ceiling rule', silver.maxEstimate, Math.round(silver.total * 1.28
 assert('silver above minimum', belowProjectFloor(silver.total), false);
 assert('minimum cents', MIN_PROJECT_FLOOR_CENTS, 45000);
 
+const goldHigher = calculateEstimate({
+  category: 'Ring',
+  metal: alloy('14k Yellow Gold'),
+  stoneType: 'None (Solid Metalwork / No Gemstones)',
+  carat: '0.5 ct',
+  budget: 'Under $2,500 CAD',
+  motif: 'hand-carved relief',
+  size: '8.5',
+  gemstoneArrangement: 'accents-only',
+  ringStyle: 'heavy',
+  backConstruction: 'hollow',
+  accentStones: { ...defaultAccentStones, enabled: true, count: 2, variety: 'Royal Ceylon Sapphire', size: 'medium' },
+}, { XAU: BASELINE_SPOT_CAD_PER_OZ.XAU * 1.1 });
+assert('gold plus 10% still a ring', goldHigher.total > gold.total, true);
+assert('gold plus 10% is not the whole floor', goldHigher.total < Math.round(gold.total * 1.1), true);
+assert('gold plus 10% ceiling', goldHigher.maxEstimate, Math.round(goldHigher.total * 1.28));
+assert('labour not indexed', goldHigher.benchLabor, gold.benchLabor);
+assert('cad not indexed', goldHigher.cadFee, gold.cadFee);
+assert('stones not indexed', goldHigher.accentStoneFee, gold.accentStoneFee);
+assert('relief not indexed', goldHigher.sculpturalFee, gold.sculpturalFee);
+assert('melt indexed', goldHigher.metalRetail > gold.metalRetail, true);
+const silverBesideGold = calculateEstimate({
+  category: 'Ring',
+  metal: alloy('925 Sterling Silver'),
+  stoneType: 'None (Solid Metalwork / No Gemstones)',
+  carat: '0.5 ct',
+  budget: 'Under $2,500 CAD',
+  motif: '',
+  size: '7.0',
+  gemstoneArrangement: 'center-only',
+  ringStyle: 'delicate',
+  backConstruction: 'hollow',
+  accentStones: { ...defaultAccentStones, enabled: false, count: 0 },
+}, { XAU: BASELINE_SPOT_CAD_PER_OZ.XAU * 1.1 });
+assert('silver ignores a gold print', silverBesideGold.total, silver.total);
+const goldFallback = calculateEstimate({
+  category: 'Ring',
+  metal: alloy('14k Yellow Gold'),
+  stoneType: 'None (Solid Metalwork / No Gemstones)',
+  carat: '0.5 ct',
+  budget: 'Under $2,500 CAD',
+  motif: 'hand-carved relief',
+  size: '8.5',
+  gemstoneArrangement: 'accents-only',
+  ringStyle: 'heavy',
+  backConstruction: 'hollow',
+  accentStones: { ...defaultAccentStones, enabled: true, count: 2, variety: 'Royal Ceylon Sapphire', size: 'medium' },
+}, { XAU: 0 });
+assert('bad print falls back', goldFallback.total, gold.total);
+assert('first week accepted', acceptWeeklySpot(null, 5200), true);
+assert('ten percent week accepted', acceptWeeklySpot(5000, 5500), true);
+assert('quarter move kept', acceptWeeklySpot(5000, 6250), true);
+assert('large move rejected', acceptWeeklySpot(5000, 6300), false);
+assert('implausible gold rejected', plausibleSpot('XAU', 50), false);
+
 const piece = (label: string, input: Parameters<typeof calculateEstimate>[0]) => {
   const estimate = calculateEstimate(input);
   return { label, floor: estimate.total, ceiling: estimate.maxEstimate, tier: autoLockedTier(estimate.total).name };
@@ -122,6 +178,7 @@ assert('pack adds a render', packed.ok, true);
 
 console.log(JSON.stringify({
   gold: { floor: gold.total, ceiling: gold.maxEstimate, tier: autoLockedTier(gold.total).name, accents: gold.accentStoneFee, relief: gold.sculpturalFee },
+  goldPlus10: { floor: goldHigher.total, ceiling: goldHigher.maxEstimate, metal: goldHigher.metalRetail, baselineMetal: gold.metalRetail },
   silver: { floor: silver.total, ceiling: silver.maxEstimate, tier: autoLockedTier(silver.total).name },
   representative,
 }, null, 2));
