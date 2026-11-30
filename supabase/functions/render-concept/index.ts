@@ -9,10 +9,15 @@ const FREE_RENDERS = 3;
 const MAX_REDESIGNS = 3;
 const HOURLY_CAP = 30;
 const MODEL = 'gemini-3.1-flash-image';
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-api-version',
+};
 
 const json = (body: unknown, status = 200, extra: HeadersInit = {}) => new Response(JSON.stringify(body), {
   status,
-  headers: { 'Content-Type': 'application/json', ...extra },
+  headers: { 'Content-Type': 'application/json', ...corsHeaders, ...extra },
 });
 
 const sha = async (value: string): Promise<string> => {
@@ -21,7 +26,7 @@ const sha = async (value: string): Promise<string> => {
 };
 
 Deno.serve(async (request) => {
-  if (request.method === 'OPTIONS') return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, apikey' } });
+  if (request.method === 'OPTIONS') return new Response(null, { status: 200, headers: corsHeaders });
   const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   const ipHash = await sha(ip);
@@ -70,7 +75,7 @@ Deno.serve(async (request) => {
     redesigns_used: account.redesignsUsed,
     updated_at: new Date().toISOString(),
   });
-  const headers: HeadersInit = { 'Access-Control-Allow-Origin': '*' };
+  const headers: HeadersInit = {};
   if (!cookie) headers['Set-Cookie'] = `jwlr_device=${deviceId}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=31536000`;
   return json({ image: `data:${inline.mimeType || 'image/png'};base64,${inline.data}`, source }, 200, headers);
 });

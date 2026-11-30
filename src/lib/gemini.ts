@@ -257,7 +257,7 @@ export const generateJewelryConcept = async (config: PricingInput & { size: stri
     referenceSubject: vision?.primarySubject?.trim() || null,
   });
   const samePiece = variation
-    ? ` This is another photograph of that same piece. Change only the camera and the light: ${variation}. Do not change the metal, category, subject, stone types, or stone count.`
+    ? ` This is another photograph of that same piece. Change only the light: ${variation}. Do not change the camera, the crop, the pose, the metal, the category, the subject, the stone types, the stone count, or the stone scale.`
     : '';
   const promptText = `${compiled.positive}${samePiece} Avoid: ${compiled.negative}.`;
   const hosted = await renderThroughStudio(promptText, Boolean(variation));

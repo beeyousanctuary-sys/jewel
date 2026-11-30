@@ -1,7 +1,10 @@
 import { computeBooking, reconcileAtSigning, FEE_CONFIG } from '../src/utils/commissionMath';
 import { decideRender, addCreditPack } from '../src/utils/renderQuota';
 import { briefForPartner } from '../src/lib/partnerBrief';
-import { calculateEstimate, autoLockedTier, belowProjectFloor, MIN_PROJECT_FLOOR_CENTS, atelierMetals, type MetalOption } from '../src/utils/pricing';
+import { calculateEstimate, autoLockedTier, belowProjectFloor, MIN_PROJECT_FLOOR_CENTS, atelierMetals, BASELINE_SPOT_CAD_PER_OZ, type MetalOption } from '../src/utils/pricing';
+import { acceptWeeklySpot, plausibleSpot } from '../src/utils/metalSpots';
+import { stoneFaceMm } from '../src/utils/stoneScale';
+import { compileStrictJewelryPrompt } from '../src/utils/promptCompiler';
 import { defaultAccentStones, type Commission } from '../src/store/commissionStore';
 
 const assert = (label: string, actual: unknown, expected: unknown) => {
@@ -86,6 +89,89 @@ assert('silver ceiling rule', silver.maxEstimate, Math.round(silver.total * 1.28
 assert('silver above minimum', belowProjectFloor(silver.total), false);
 assert('minimum cents', MIN_PROJECT_FLOOR_CENTS, 45000);
 
+const goldHigher = calculateEstimate({
+  category: 'Ring',
+  metal: alloy('14k Yellow Gold'),
+  stoneType: 'None (Solid Metalwork / No Gemstones)',
+  carat: '0.5 ct',
+  budget: 'Under $2,500 CAD',
+  motif: 'hand-carved relief',
+  size: '8.5',
+  gemstoneArrangement: 'accents-only',
+  ringStyle: 'heavy',
+  backConstruction: 'hollow',
+  accentStones: { ...defaultAccentStones, enabled: true, count: 2, variety: 'Royal Ceylon Sapphire', size: 'medium' },
+}, { XAU: BASELINE_SPOT_CAD_PER_OZ.XAU * 1.1 });
+assert('gold plus 10% still a ring', goldHigher.total > gold.total, true);
+assert('gold plus 10% is not the whole floor', goldHigher.total < Math.round(gold.total * 1.1), true);
+assert('gold plus 10% ceiling', goldHigher.maxEstimate, Math.round(goldHigher.total * 1.28));
+assert('labour not indexed', goldHigher.benchLabor, gold.benchLabor);
+assert('cad not indexed', goldHigher.cadFee, gold.cadFee);
+assert('stones not indexed', goldHigher.accentStoneFee, gold.accentStoneFee);
+assert('relief not indexed', goldHigher.sculpturalFee, gold.sculpturalFee);
+assert('melt indexed', goldHigher.metalRetail > gold.metalRetail, true);
+const silverBesideGold = calculateEstimate({
+  category: 'Ring',
+  metal: alloy('925 Sterling Silver'),
+  stoneType: 'None (Solid Metalwork / No Gemstones)',
+  carat: '0.5 ct',
+  budget: 'Under $2,500 CAD',
+  motif: '',
+  size: '7.0',
+  gemstoneArrangement: 'center-only',
+  ringStyle: 'delicate',
+  backConstruction: 'hollow',
+  accentStones: { ...defaultAccentStones, enabled: false, count: 0 },
+}, { XAU: BASELINE_SPOT_CAD_PER_OZ.XAU * 1.1 });
+assert('silver ignores a gold print', silverBesideGold.total, silver.total);
+const goldFallback = calculateEstimate({
+  category: 'Ring',
+  metal: alloy('14k Yellow Gold'),
+  stoneType: 'None (Solid Metalwork / No Gemstones)',
+  carat: '0.5 ct',
+  budget: 'Under $2,500 CAD',
+  motif: 'hand-carved relief',
+  size: '8.5',
+  gemstoneArrangement: 'accents-only',
+  ringStyle: 'heavy',
+  backConstruction: 'hollow',
+  accentStones: { ...defaultAccentStones, enabled: true, count: 2, variety: 'Royal Ceylon Sapphire', size: 'medium' },
+}, { XAU: 0 });
+assert('bad print falls back', goldFallback.total, gold.total);
+assert('first week accepted', acceptWeeklySpot(null, 5200), true);
+assert('ten percent week accepted', acceptWeeklySpot(5000, 5500), true);
+assert('quarter move kept', acceptWeeklySpot(5000, 6250), true);
+assert('large move rejected', acceptWeeklySpot(5000, 6300), false);
+assert('implausible gold rejected', plausibleSpot('XAU', 50), false);
+
+assert('0.5 ct round mm', stoneFaceMm('Round Brilliant', 0.5).lengthMm, 5.2);
+assert('1 ct round mm', stoneFaceMm('Round', 1).lengthMm, 6.5);
+assert('2 ct round mm', stoneFaceMm('Round Brilliant', 2).lengthMm, 8.2);
+const scalePrompt = (carat: string) => compileStrictJewelryPrompt({
+  category: 'Ring',
+  metal: alloy('14k Yellow Gold'),
+  stoneType: 'Lab-Grown Diamond',
+  carat,
+  budget: 'Under $2,500 CAD',
+  motif: '',
+  size: '7.0',
+  shape: 'Round Brilliant',
+  gemstoneArrangement: 'center-and-accents',
+  ringStyle: 'delicate',
+  accentStones: { ...defaultAccentStones, enabled: true, count: 2, size: 'medium', variety: 'Royal Ceylon Sapphire' },
+});
+for (const [carat, mm] of [['0.5 ct', '5.2'], ['1.0 ct', '6.5'], ['2.0 ct', '8.2']] as const) {
+  const compiled = scalePrompt(carat);
+  if (!compiled.positive.includes(`${mm} mm across`)) throw new Error(`${carat} prompt missing ${mm} mm`);
+  if (!compiled.positive.includes('times the band width')) throw new Error(`${carat} prompt missing the band ratio`);
+  if (!compiled.positive.includes('delicate band 1.8 mm wide')) throw new Error(`${carat} prompt missing the band width`);
+  if (!compiled.positive.includes('each 2.4 mm')) throw new Error(`${carat} prompt missing accent millimetres`);
+  if (!compiled.positive.includes('clearly smaller than the center stone')) throw new Error(`${carat} prompt missing the accent comparison`);
+  if (!compiled.negative.includes('oversized center stone')) throw new Error(`${carat} negative missing the scale ban`);
+}
+const halfPrompt = scalePrompt('0.5 ct').positive;
+const onePrompt = scalePrompt('1.0 ct').positive;
+
 const piece = (label: string, input: Parameters<typeof calculateEstimate>[0]) => {
   const estimate = calculateEstimate(input);
   return { label, floor: estimate.total, ceiling: estimate.maxEstimate, tier: autoLockedTier(estimate.total).name };
@@ -122,7 +208,10 @@ assert('pack adds a render', packed.ok, true);
 
 console.log(JSON.stringify({
   gold: { floor: gold.total, ceiling: gold.maxEstimate, tier: autoLockedTier(gold.total).name, accents: gold.accentStoneFee, relief: gold.sculpturalFee },
+  goldPlus10: { floor: goldHigher.total, ceiling: goldHigher.maxEstimate, metal: goldHigher.metalRetail, baselineMetal: gold.metalRetail },
   silver: { floor: silver.total, ceiling: silver.maxEstimate, tier: autoLockedTier(silver.total).name },
   representative,
+  promptHalf: halfPrompt.match(/Center stone:[^.]*\.[^.]*\.[^.]*\./)?.[0] ?? halfPrompt,
+  promptOne: onePrompt.match(/Center stone:[^.]*\.[^.]*\.[^.]*\./)?.[0] ?? onePrompt,
 }, null, 2));
 console.log('acceptance checks passed');

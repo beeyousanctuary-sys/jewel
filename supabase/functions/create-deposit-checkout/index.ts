@@ -5,11 +5,21 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 
 const designDeposit = (quoteCents: number): number => Math.max(Math.round((quoteCents * 750) / 10000), 6000);
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-api-version',
+};
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { 'Content-Type': 'application/json', ...corsHeaders },
+});
 
 Deno.serve(async (request) => {
-  if (request.method === 'OPTIONS') return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, apikey' } });
+  if (request.method === 'OPTIONS') return new Response(null, { status: 200, headers: corsHeaders });
   const secret = Deno.env.get('STRIPE_SECRET_KEY');
-  if (!secret) return new Response(JSON.stringify({ error: 'stripe_not_configured' }), { status: 500 });
+  if (!secret) return json({ error: 'stripe_not_configured' }, 500);
   const body = await request.json().catch(() => ({})) as { briefId?: string; reapproved?: boolean; pack?: boolean };
   const origin = request.headers.get('origin') || Deno.env.get('SITE_URL') || '';
   const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
@@ -18,10 +28,10 @@ Deno.serve(async (request) => {
   let name = 'Concept render credit pack';
   const metadata: Record<string, string> = { vertical: 'jwlr' };
   if (!body.pack) {
-    if (!body.briefId) return new Response(JSON.stringify({ error: 'brief_required' }), { status: 400 });
+    if (!body.briefId) return json({ error: 'brief_required' }, 400);
     const { data: brief } = await supabase.from('bespoke_leads').select('id,bench_amount,quote_needs_reapproval,client_reapproved').eq('id', body.briefId).maybeSingle();
-    if (!brief?.bench_amount) return new Response(JSON.stringify({ error: 'quote_required' }), { status: 400 });
-    if (brief.quote_needs_reapproval && !body.reapproved && !brief.client_reapproved) return new Response(JSON.stringify({ error: 'reapproval_required' }), { status: 409 });
+    if (!brief?.bench_amount) return json({ error: 'quote_required' }, 400);
+    if (brief.quote_needs_reapproval && !body.reapproved && !brief.client_reapproved) return json({ error: 'reapproval_required' }, 409);
     const quoteCents = Math.round(Number(brief.bench_amount) * 100);
     unitAmount = designDeposit(quoteCents);
     name = 'Design & reservation deposit (credited toward your total)';
@@ -48,6 +58,6 @@ Deno.serve(async (request) => {
     body: params,
   });
   const session = await stripe.json();
-  if (!stripe.ok) return new Response(JSON.stringify({ error: 'stripe_error' }), { status: 502 });
-  return new Response(JSON.stringify({ url: session.url, amount: unitAmount }), { headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } });
+  if (!stripe.ok) return json({ error: 'stripe_error' }, 502);
+  return json({ url: session.url, amount: unitAmount });
 });
