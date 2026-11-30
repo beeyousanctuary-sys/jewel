@@ -13,6 +13,24 @@ export type MetalOption = {
   cadFee: number;
 };
 
+/**
+ * Per-metal retail and bench baselines for a Vancouver Island bespoke piece.
+ * Markup is on melt plus the family casting allowance. CAD and bench hours rise
+ * with the alloy: silver is the light bench, 14k is the studio default, and
+ * platinum carries a longer bench because it is slower to work.
+ */
+export const atelierMetals: MetalOption[] = [
+  { label: '925 Sterling Silver', family: 'Silver', rate: 1.97, densityFactor: 1, metalMarkup: 1.8, benchRate: 85, benchHours: 3, cadFee: 170 },
+  { label: '10k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.15, metalMarkup: 1.7, benchRate: 100, benchHours: 3, cadFee: 180 },
+  { label: '10k White Gold', family: 'Gold', rate: 166.85, densityFactor: 1.15, metalMarkup: 1.7, benchRate: 100, benchHours: 3, cadFee: 180 },
+  { label: '14k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 1.46, benchRate: 120, benchHours: 3.5, cadFee: 200 },
+  { label: '14k White Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 1.46, benchRate: 120, benchHours: 3.5, cadFee: 200 },
+  { label: '14k Rose Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 1.46, benchRate: 120, benchHours: 3.5, cadFee: 200 },
+  { label: '18k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.55, metalMarkup: 2.1, benchRate: 150, benchHours: 4, cadFee: 260 },
+  // TODO(owner): platinum melt is still below 18k gold at a heavy solid weight; the longer bench is what keeps the same design above 18k. Verify with a jeweler quote before relying on it.
+  { label: '950 Platinum', family: 'Platinum', rate: 60, densityFactor: 2.14, metalMarkup: 2.15, benchRate: 220, benchHours: 7, cadFee: 560 },
+];
+
 export type BackConstruction = 'hollow' | 'solid';
 
 export type RingStyle = 'delicate' | 'heavy';

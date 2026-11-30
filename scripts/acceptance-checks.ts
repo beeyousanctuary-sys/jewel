@@ -1,7 +1,7 @@
 import { computeBooking, reconcileAtSigning, FEE_CONFIG } from '../src/utils/commissionMath';
 import { decideRender, addCreditPack } from '../src/utils/renderQuota';
 import { briefForPartner } from '../src/lib/partnerBrief';
-import { calculateEstimate, autoLockedTier, belowProjectFloor, MIN_PROJECT_FLOOR_CENTS } from '../src/utils/pricing';
+import { calculateEstimate, autoLockedTier, belowProjectFloor, MIN_PROJECT_FLOOR_CENTS, atelierMetals, type MetalOption } from '../src/utils/pricing';
 import { defaultAccentStones, type Commission } from '../src/store/commissionStore';
 
 const assert = (label: string, actual: unknown, expected: unknown) => {
@@ -39,13 +39,17 @@ assert('mode', FEE_CONFIG.jwlr.partnerFeeMode, 'remit_after_signing');
 const recon = reconcileAtSigning('jwlr', 6_000, 50_000);
 assert('reconcile delta', recon.depositDeltaCents, 0);
 
-const metal = (label: string, family: 'Gold' | 'Silver' | 'Platinum', rate: number, markup: number, benchRate: number, benchHours: number, cadFee: number) => ({
-  label, family, rate, densityFactor: 1, metalMarkup: markup, benchRate, benchHours, cadFee,
-});
+const alloy = (label: string): MetalOption => {
+  const found = atelierMetals.find((metal) => metal.label === label);
+  if (!found) throw new Error(`missing alloy ${label}`);
+  return found;
+};
+
+const within = (actual: number, target: number): boolean => Math.abs(actual - target) / target <= 0.02;
 
 const gold = calculateEstimate({
   category: 'Ring',
-  metal: metal('14k Yellow Gold', 'Gold', 166.85, 2.1, 140, 3.5, 220),
+  metal: alloy('14k Yellow Gold'),
   stoneType: 'None (Solid Metalwork / No Gemstones)',
   carat: '0.5 ct',
   budget: 'Under $2,500 CAD',
@@ -58,7 +62,7 @@ const gold = calculateEstimate({
 });
 const silver = calculateEstimate({
   category: 'Ring',
-  metal: metal('925 Sterling Silver', 'Silver', 1.97, 1.8, 95, 2.5, 120),
+  metal: alloy('925 Sterling Silver'),
   stoneType: 'None (Solid Metalwork / No Gemstones)',
   carat: '0.5 ct',
   budget: 'Under $2,500 CAD',
@@ -70,12 +74,36 @@ const silver = calculateEstimate({
   accentStones: { ...defaultAccentStones, enabled: false, count: 0 },
 });
 
-assert('gold ceiling', gold.maxEstimate, Math.round(gold.total * 1.28));
-assert('silver ceiling', silver.maxEstimate, Math.round(silver.total * 1.28));
-assert('gold tier', autoLockedTier(gold.total).name, gold.total < 2500 ? 'Essential Bespoke' : autoLockedTier(gold.total).name);
-assert('silver accepted', belowProjectFloor(silver.total), silver.total * 100 < MIN_PROJECT_FLOOR_CENTS);
-if (gold.accentStoneFee !== 170) console.log(`accent add-on is ${gold.accentStoneFee}, the sample named 170`);
-if (gold.sculpturalFee !== 150) console.log(`relief add-on is ${gold.sculpturalFee}, the sample named 150`);
+assert('gold accents', gold.accentStoneFee, 170);
+assert('gold relief', gold.sculpturalFee, 150);
+assert('gold floor', within(gold.total, 2478), true);
+assert('gold ceiling', within(gold.maxEstimate, 3172), true);
+assert('gold ceiling rule', gold.maxEstimate, Math.round(gold.total * 1.28));
+assert('gold tier', autoLockedTier(gold.total).name, 'Essential Bespoke');
+assert('silver floor', within(silver.total, 480), true);
+assert('silver ceiling', within(silver.maxEstimate, 614), true);
+assert('silver ceiling rule', silver.maxEstimate, Math.round(silver.total * 1.28));
+assert('silver above minimum', belowProjectFloor(silver.total), false);
+assert('minimum cents', MIN_PROJECT_FLOOR_CENTS, 45000);
+
+const piece = (label: string, input: Parameters<typeof calculateEstimate>[0]) => {
+  const estimate = calculateEstimate(input);
+  return { label, floor: estimate.total, ceiling: estimate.maxEstimate, tier: autoLockedTier(estimate.total).name };
+};
+const none = 'None (Solid Metalwork / No Gemstones)';
+const quiet = { ...defaultAccentStones, enabled: false, count: 0 };
+const representative = [
+  piece('925 delicate band', { category: 'Ring', metal: alloy('925 Sterling Silver'), stoneType: none, carat: '0.5 ct', budget: 'Under $2,500 CAD', motif: '', size: '7.0', gemstoneArrangement: 'center-only', ringStyle: 'delicate', backConstruction: 'hollow', accentStones: quiet }),
+  piece('14k hollow sculptural', { category: 'Ring', metal: alloy('14k Yellow Gold'), stoneType: none, carat: '0.5 ct', budget: 'Under $2,500 CAD', motif: 'hand-carved relief', size: '8.5', gemstoneArrangement: 'accents-only', ringStyle: 'heavy', backConstruction: 'hollow', accentStones: { ...defaultAccentStones, enabled: true, count: 2, variety: 'Royal Ceylon Sapphire', size: 'medium' } }),
+  piece('14k 1ct lab solitaire', { category: 'Ring', metal: alloy('14k Yellow Gold'), stoneType: 'Lab-Grown Diamond', carat: '1.0 ct', budget: 'Under $2,500 CAD', motif: '', size: '7.0', gemstoneArrangement: 'center-only', ringStyle: 'delicate', backConstruction: 'hollow', accentStones: quiet }),
+  piece('14k 1ct natural solitaire', { category: 'Ring', metal: alloy('14k Yellow Gold'), stoneType: 'Natural Mined Diamond', carat: '1.0 ct', budget: 'Under $2,500 CAD', motif: '', size: '7.0', gemstoneArrangement: 'center-only', ringStyle: 'delicate', backConstruction: 'hollow', accentStones: quiet }),
+  piece('18k hollow sculptural', { category: 'Ring', metal: alloy('18k Yellow Gold'), stoneType: none, carat: '0.5 ct', budget: 'Under $2,500 CAD', motif: 'hand-carved relief', size: '8.5', gemstoneArrangement: 'accents-only', ringStyle: 'heavy', backConstruction: 'hollow', accentStones: { ...defaultAccentStones, enabled: true, count: 2, variety: 'Royal Ceylon Sapphire', size: 'medium' } }),
+  piece('platinum hollow sculptural', { category: 'Ring', metal: alloy('950 Platinum'), stoneType: none, carat: '0.5 ct', budget: 'Under $2,500 CAD', motif: 'hand-carved relief', size: '8.5', gemstoneArrangement: 'accents-only', ringStyle: 'heavy', backConstruction: 'hollow', accentStones: { ...defaultAccentStones, enabled: true, count: 2, variety: 'Royal Ceylon Sapphire', size: 'medium' } }),
+  piece('14k classic pendant, 1ct lab', { category: 'Pendant / Medallion', metal: alloy('14k Yellow Gold'), stoneType: 'Lab-Grown Diamond', carat: '1.0 ct', budget: 'Under $2,500 CAD', motif: '', size: 'Classic · 2.5cm', gemstoneArrangement: 'center-only', ringStyle: 'delicate', backConstruction: 'hollow', accentStones: quiet }),
+  piece('925 petite pendant', { category: 'Pendant / Medallion', metal: alloy('925 Sterling Silver'), stoneType: none, carat: '0.5 ct', budget: 'Under $2,500 CAD', motif: '', size: 'Petite · 1.8cm', gemstoneArrangement: 'center-only', ringStyle: 'delicate', backConstruction: 'hollow', accentStones: quiet }),
+];
+assert('samples ordered inside the table', gold.total < representative.find((row) => row.label.startsWith('18k'))!.floor, true);
+assert('platinum above 18k sculptural', representative[5].floor > representative[4].floor, true);
 
 const masked = briefForPartner({
   client_name: 'Ada', client_phone: '2505550100', client_email: 'ada@example.com',
@@ -93,7 +121,8 @@ const packed = decideRender(addCreditPack({ freeUsed: 3, creditsRemaining: 0, se
 assert('pack adds a render', packed.ok, true);
 
 console.log(JSON.stringify({
-  gold: { floor: gold.total, ceiling: gold.maxEstimate, tier: autoLockedTier(gold.total).name, accents: gold.accentStoneFee, relief: gold.sculpturalFee, sampleFloor: 2478, sampleCeiling: 3172 },
-  silver: { floor: silver.total, ceiling: silver.maxEstimate, accepted: !belowProjectFloor(silver.total), sampleFloor: 480, sampleCeiling: 614 },
+  gold: { floor: gold.total, ceiling: gold.maxEstimate, tier: autoLockedTier(gold.total).name, accents: gold.accentStoneFee, relief: gold.sculpturalFee },
+  silver: { floor: silver.total, ceiling: silver.maxEstimate, tier: autoLockedTier(silver.total).name },
+  representative,
 }, null, 2));
 console.log('acceptance checks passed');

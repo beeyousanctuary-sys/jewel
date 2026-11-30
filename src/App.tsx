@@ -6,7 +6,7 @@ import { declineOwnQuote, fetchOwnBrief, fetchPartnerContact, fetchRemoteCommiss
 import { getSupabase, isSupabaseConfigured } from '@/lib/supabase';
 import { sendMagicLink, signInWithPassword, signOutPartner, usePartnerAccess } from '@/lib/partnerAuth';
 import { PartnerSignIn } from '@/components/PartnerSignIn';
-import { calculateEstimate, calculateEstimateForStudy, formatCad, indicativeTotals, isNoStone, resolveAccentVariety, accentStoneVarietyOptions, accentStoneSizeOptions, accentStoneCutOptions, detectAccentStoneCount, autoBumpBudgetTier, autoLockedTier, belowProjectFloor, type Estimate, type MetalOption } from '@/utils/pricing';
+import { calculateEstimate, calculateEstimateForStudy, formatCad, indicativeTotals, isNoStone, resolveAccentVariety, accentStoneVarietyOptions, accentStoneSizeOptions, accentStoneCutOptions, detectAccentStoneCount, autoBumpBudgetTier, autoLockedTier, belowProjectFloor, atelierMetals, type Estimate, type MetalOption } from '@/utils/pricing';
 import { accentDetail, pluralizeStone, settingLabel, styleLabel } from '@/utils/pieceCopy';
 import { formatCad as formatCents, FEE_CONFIG } from '@/utils/commissionMath';
 import { briefForPartner, cityFromRegion } from '@/lib/partnerBrief';
@@ -25,17 +25,7 @@ type Concept = { id: string; image: string; estimate: Estimate };
 type Config = CommissionConfig;
 
 const categories: Category[] = ['Ring', 'Pendant / Medallion', 'Bracelet / Bangle', 'Chain Only'];
-const metals: MetalOption[] = [
-  { label: '925 Sterling Silver', family: 'Silver', rate: 1.97, densityFactor: 1, metalMarkup: 1.8, benchRate: 95, benchHours: 2.5, cadFee: 120 },
-  { label: '10k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.15, metalMarkup: 2, benchRate: 120, benchHours: 3, cadFee: 180 },
-  { label: '10k White Gold', family: 'Gold', rate: 166.85, densityFactor: 1.15, metalMarkup: 2, benchRate: 120, benchHours: 3, cadFee: 180 },
-  { label: '14k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 2.1, benchRate: 140, benchHours: 3.5, cadFee: 220 },
-  { label: '14k White Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 2.1, benchRate: 140, benchHours: 3.5, cadFee: 220 },
-  { label: '14k Rose Gold', family: 'Gold', rate: 166.85, densityFactor: 1.3, metalMarkup: 2.1, benchRate: 140, benchHours: 3.5, cadFee: 220 },
-  { label: '18k Yellow Gold', family: 'Gold', rate: 166.85, densityFactor: 1.55, metalMarkup: 2.1, benchRate: 150, benchHours: 4, cadFee: 260 },
-  // TODO(owner): platinum floors are below 18k gold at every weight; verify with a jeweler quote before relying on them.
-  { label: '950 Platinum', family: 'Platinum', rate: 60, densityFactor: 2.14, metalMarkup: 2.15, benchRate: 165, benchHours: 4, cadFee: 280 },
-];
+const metals: MetalOption[] = atelierMetals;
 const stoneTypes = ['None (Solid Metalwork / No Gemstones)', 'Lab-Grown Diamond', 'Natural Mined Diamond', 'Royal Ceylon Sapphire', 'Colombian Emerald', 'Moissanite', 'Black Onyx', 'Pigeon Blood Ruby'];
 const shapes = ['Round Brilliant', 'Oval', 'Emerald Cut', 'Pear', 'Cushion', 'Marquise', 'Princess'];
 const carats = ['0.5 ct', '1.0 ct', '1.5 ct', '2.0 ct', '3.0 ct', 'Accent Pavé Only'];
