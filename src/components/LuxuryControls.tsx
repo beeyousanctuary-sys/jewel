@@ -100,8 +100,8 @@ export function FloatingLedger({ low, high, config }: { low: number; high: numbe
     <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#c5a059]/20 bg-[#0a0a0b]/95 px-4 py-2.5 backdrop-blur-xl">
       <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[9px] uppercase tracking-[.14em] text-stone-500">Indicative total</span>
-          <span key={`${low}-${high}`} className="mono text-sm font-medium text-amber-200 tabular-nums" style={{ animation: 'breathe 1.2s ease-in-out 1' }}>${new Intl.NumberFormat('en-CA', { maximumFractionDigits: 0 }).format(low)}–${new Intl.NumberFormat('en-CA', { maximumFractionDigits: 0 }).format(high)}</span>
+          <span className="truncate text-[9px] uppercase tracking-[.14em] text-stone-500">Estimated budget</span>
+          <span key={`${low}-${high}`} className="mono text-sm font-medium text-amber-200 tabular-nums" style={{ animation: 'breathe 1.2s ease-in-out 1' }}>${new Intl.NumberFormat('en-CA', { maximumFractionDigits: 0 }).format(low)}–${new Intl.NumberFormat('en-CA', { maximumFractionDigits: 0 }).format(high)} CAD</span>
         </div>
         <div className="hidden flex-wrap items-center justify-end gap-1.5 sm:flex">
           {chips.map((chip, i) => (

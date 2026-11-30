@@ -1,6 +1,6 @@
 import type { PricingInput } from '@/utils/pricing';
-import { accentStoneSizeOptions, isNoStone, resolveAccentVariety } from '@/utils/pricing';
-import { settingLabel } from '@/utils/pieceCopy';
+import { isNoStone } from '@/utils/pricing';
+import { selectedAccents, settingSpec } from '@/utils/pieceCopy';
 
 export type StrictPromptInput = PricingInput & {
   size: string;
@@ -12,16 +12,13 @@ export type StrictPromptInput = PricingInput & {
 
 export type CompiledJewelryPrompt = { positive: string; negative: string; totalStoneCount: number };
 
-const accentSizeLabel = (size: string | undefined): string => accentStoneSizeOptions.find((option) => option.key === size)?.label ?? 'medium';
-
 export const compileStrictJewelryPrompt = (selection: StrictPromptInput): CompiledJewelryPrompt => {
   const arrangement = selection.gemstoneArrangement ?? 'center-and-accents';
   const centerPresent = !isNoStone(selection.stoneType) && arrangement !== 'accents-only';
-  const accent = selection.accentStones;
-  const accentRequested = arrangement !== 'center-only' && Boolean(accent?.enabled) && (accent?.count ?? 0) > 0;
-  const accentType = accent ? resolveAccentVariety(accent.variety, selection.stoneType) : '';
-  const accentCount = accentRequested && accent && !isNoStone(accentType) ? accent.count : 0;
+  const accents = selectedAccents(selection);
+  const accentCount = accents?.count ?? 0;
   const totalStoneCount = (centerPresent ? 1 : 0) + accentCount;
+  const setting = settingSpec(selection);
 
   const scale = selection.category === 'Chain Only'
     ? `${selection.chainLength ?? selection.size} ${selection.chainStyle ?? 'cable'} chain`
@@ -31,15 +28,14 @@ export const compileStrictJewelryPrompt = (selection: StrictPromptInput): Compil
         ? `bracelet sized for a ${selection.size} wrist`
         : `ring in US size ${selection.size}, ${selection.ringStyle === 'heavy' ? `heavy sculptural signet with a ${selection.backConstruction ?? 'hollow'} back` : 'delicate band'}`;
 
-  const setting = settingLabel(selection);
   const centerLine = centerPresent
-    ? `Center stone: exactly one ${selection.carat} ${selection.shape} ${selection.stoneType}, in a ${setting.toLowerCase()}.`
-    : `Center stone: none. ${setting}. Do not add a solitaire, focal gem, or center setting.`;
-  const accentLine = accentCount > 0 && accent
-    ? `Accent stones: exactly ${accentCount} ${accentSizeLabel(accent.size)} ${accent.cut} ${accentType}, placed at ${accent.placement}.`
+    ? `Center stone: exactly one ${selection.carat} ${selection.shape} ${selection.stoneType}.`
+    : 'Center stone: none. Do not add a solitaire, focal gem, or center setting.';
+  const accentLine = accents
+    ? `Accent stones: exactly ${accents.count} ${accents.sizeLabel} ${accents.cut} ${accents.variety}, placed at ${accents.placement}.`
     : 'Accent stones: none. No side stones, pavé, halo, or melee.';
   const notes = selection.motif?.trim()
-    ? `Client description, the authority for subject, motif, engraving, and where stones sit: "${selection.motif.trim()}". Depict that description. If the description mentions a different metal, category, stone type, or stone count, ignore that conflict and use the specification above.`
+    ? `Client description, the authority for subject, motif, engraving, and where stones sit: "${selection.motif.trim()}". Depict that description. If the description mentions a different metal, category, stone type, stone count, or setting, ignore that conflict and use the specification above.`
     : 'The client did not describe a motif. Make a quiet modern piece using only the metal and stones specified. Do not invent animals, skulls, symbols, or lettering.';
   const reference = selection.referenceImageUrl
     ? `A reference photo is attached. Borrow only the subject's silhouette${selection.referenceSubject ? ` (${selection.referenceSubject})` : ''}. Do not copy the reference photo's metal color, gemstone colors, gemstone cuts, or gemstone count.`
@@ -49,7 +45,7 @@ export const compileStrictJewelryPrompt = (selection: StrictPromptInput): Compil
     `Photograph one finished, wearable ${selection.category} and nothing else.`,
     `Metal: solid ${selection.metal.label}. The metal color must read as that alloy.`,
     `Scale and construction: ${scale}.`,
-    `Setting: ${setting}. Use this setting and no other.`,
+    `Setting, follow exactly and do not substitute another setting: ${setting.prompt}`,
     centerLine,
     accentLine,
     `Count check: exactly ${totalStoneCount} visible gemstone${totalStoneCount === 1 ? '' : 's'} in the whole frame.`,
@@ -64,9 +60,7 @@ export const compileStrictJewelryPrompt = (selection: StrictPromptInput): Compil
     'wrong gemstone type',
     'wrong gemstone count',
     'extra jewelry',
-    centerPresent ? '' : 'center stone, solitaire',
-    setting === 'Prong setting' ? 'bezel setting, flush setting' : 'prong setting, claw setting',
-    accentCount === 0 ? 'pavé, halo, side stones, melee' : '',
+    setting.negative,
     selection.motif?.trim() ? '' : 'animal, creature, skull, face',
     'text, watermark, logo, hands, fingers, mannequin, collage',
   ].filter(Boolean).join(', ');

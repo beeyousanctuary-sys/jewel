@@ -1,4 +1,5 @@
 import type { Estimate, MetalOption } from '@/utils/pricing';
+import { computeBooking, type Booking } from '@/utils/commissionMath';
 
 export type CommissionStatus = 'awaiting_review' | 'quote_received' | 'quote_sent' | 'quote_ready' | 'deposit_secured' | 'declined' | 'in_production';
 export type ConsultationWindow = { id: string; label: string };
@@ -50,6 +51,10 @@ export type Commission = {
   jeweler_address: string | null;
   jeweler_phone: string | null;
   deposit_paid_timestamp: string | null;
+  quote_needs_reapproval?: boolean;
+  client_reapproved?: boolean;
+  partner_response?: string | null;
+  partner_verified_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -159,10 +164,17 @@ export const formatCommissionId = (raw: string): string => {
   if (/^JW-?\d{4}$/i.test(trimmed)) return trimmed.startsWith('JW-') ? trimmed : `JW-${trimmed.slice(2)}`;
   return trimmed;
 };
-export const jewelerPlatformFeeFor = (benchAmount: number): number => Math.round(benchAmount * 0.07 * 100) / 100;
-export const clientPlatformFeeFor = (basePrice: number): number => Math.round(basePrice * 0.07 * 100) / 100;
-export const platformFeeFor = (amount: number): number => Math.round(amount * 0.14 * 100) / 100;
-export const totalOnlineDepositFor = (benchQuote: number): number => Math.round(benchQuote * 0.14 * 100) / 100;
+/** Whole-dollar jeweller quote, in cents, through the shared booking helper. */
+export const bookingForQuoteDollars = (quoteDollars: number): Booking | null => {
+  const cents = Math.round(quoteDollars) * 100;
+  if (!Number.isInteger(cents) || cents <= 0) return null;
+  return computeBooking('jwlr', cents);
+};
+const centsToDollars = (cents: number): number => cents / 100;
+export const jewelerPlatformFeeFor = (benchAmount: number): number => centsToDollars(bookingForQuoteDollars(benchAmount)?.partnerFeeCents ?? 0);
+export const clientPlatformFeeFor = (jewellerPrice: number): number => centsToDollars(bookingForQuoteDollars(jewellerPrice)?.clientFeeCents ?? 0);
+export const platformFeeFor = (jewellerPrice: number): number => centsToDollars(bookingForQuoteDollars(jewellerPrice)?.platformGrossCents ?? 0);
+export const totalOnlineDepositFor = (jewellerQuoteDollars: number): number => centsToDollars(bookingForQuoteDollars(jewellerQuoteDollars)?.depositCents ?? 0);
 export const depositFor = (totalQuote: number): number => totalOnlineDepositFor(totalQuote);
 export const bookingDepositFor = (atelierQuote: number): number => totalOnlineDepositFor(atelierQuote);
 export const defaultAccentStones: AccentStoneConfig = { enabled: false, variety: 'Royal Ceylon Sapphire', size: 'medium', count: 2, placement: 'Custom Placement', accentsOnly: false, cut: 'Round Brilliant' };

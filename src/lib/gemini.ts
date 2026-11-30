@@ -1,4 +1,5 @@
 import { GEMINI_AUDIT_MODEL, GEMINI_IMAGE_MODEL, getGeminiApiKey } from '@/config/gemini';
+import { getSupabase, isSupabaseConfigured } from '@/lib/supabase';
 import type { Estimate, PricingInput } from '@/utils/pricing';
 import { formatCad, getBudgetLimit, getBudgetMin } from '@/utils/pricing';
 import { compileStrictJewelryPrompt } from '@/utils/promptCompiler';
@@ -232,6 +233,23 @@ export const detectAccentStones = (text: string): AccentStoneInfo | null => {
   return { count, stoneType, settingStyle, raw: `${count} ${settingStyle}-set ${stoneType} accents` };
 };
 
+export const canRenderConcepts = (): boolean => isSupabaseConfigured || Boolean(getGeminiApiKey());
+
+const renderThroughStudio = async (promptText: string, isRedesign: boolean): Promise<string | null> => {
+  const client = getSupabase();
+  if (!client || !isSupabaseConfigured) return null;
+  const { data, error } = await client.functions.invoke('render-concept', { body: { prompt: promptText, isRedesign } });
+  if (error) {
+    const message = error.message || '';
+    if (/credits_required|402/i.test(message)) throw new Error('The three free concept renders are used. A $10 CAD credit pack adds 15 more.');
+    if (/redesign_limit/i.test(message)) throw new Error('This design session already has its three redesigns.');
+    throw new Error(message || 'The studio could not make this concept render.');
+  }
+  const image = (data as { image?: string } | null)?.image;
+  if (!image) throw new Error('The studio returned no concept render.');
+  return image;
+};
+
 export const generateJewelryConcept = async (config: PricingInput & { size: string; shape: string }, referenceImage?: { mimeType: string; data: string } | null, variation = '', vision?: VisionAnalysis | null): Promise<string> => {
   const compiled = compileStrictJewelryPrompt({
     ...config,
@@ -242,6 +260,9 @@ export const generateJewelryConcept = async (config: PricingInput & { size: stri
     ? ` This is another photograph of that same piece. Change only the camera and the light: ${variation}. Do not change the metal, category, subject, stone types, or stone count.`
     : '';
   const promptText = `${compiled.positive}${samePiece} Avoid: ${compiled.negative}.`;
+  const hosted = await renderThroughStudio(promptText, Boolean(variation));
+  if (hosted) return hosted;
+  if (!getGeminiApiKey()) throw new Error('Concept renders run on the studio server. Add Supabase and the render-concept function, or set VITE_GEMINI_API_KEY for a local preview. A local key does not enforce the free-render limit.');
   const parts: GeminiPart[] = [{ text: promptText }];
   if (referenceImage) parts.push({ inlineData: { mimeType: referenceImage.mimeType, data: referenceImage.data } });
   const response = await requestGemini(GEMINI_IMAGE_MODEL, {
