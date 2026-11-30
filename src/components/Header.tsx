@@ -5,7 +5,7 @@ export type View = 'studio' | 'generating' | 'reveal' | 'client_dashboard' | 'cl
 
 const DEV_MODE = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
 
-export function SiteHeader({ menuOpen, setMenuOpen, goView, onViewPieces }: { menuOpen: boolean; setMenuOpen: (value: boolean) => void; goView: (view: View) => void; onViewPieces: () => void }) {
+export function SiteHeader({ menuOpen, setMenuOpen, goView, onViewPieces, showPartnerPortal = false, onReset }: { menuOpen: boolean; setMenuOpen: (value: boolean) => void; goView: (view: View) => void; onViewPieces: () => void; showPartnerPortal?: boolean; onReset: () => void }) {
   const close = () => setMenuOpen(false);
   useEffect(() => {
     if (!menuOpen) return;
@@ -52,11 +52,11 @@ export function SiteHeader({ menuOpen, setMenuOpen, goView, onViewPieces }: { me
             <button type="button" onClick={() => { close(); onViewPieces(); }} className="flex w-full items-center gap-3 rounded px-3 py-3 text-left text-[10px] uppercase tracking-[.14em] text-amber-200 hover:bg-amber-300/[.08]">
               <Gem size={14} /> View My Pieces
             </button>
-            <button type="button" onClick={() => { close(); goView('jeweler_portal'); }} className="flex w-full items-center gap-3 rounded px-3 py-3 text-left text-[10px] uppercase tracking-[.14em] text-stone-300 hover:bg-white/[.05] hover:text-amber-200">
-              <KeyRound size={14} /> Atelier Partner Portal
-            </button>
+            {showPartnerPortal && <button type="button" onClick={() => { close(); goView('jeweler_portal'); }} className="flex w-full items-center gap-3 rounded px-3 py-3 text-left text-[10px] uppercase tracking-[.14em] text-stone-300 hover:bg-white/[.05] hover:text-amber-200">
+              <KeyRound size={14} /> Atelier queue
+            </button>}
             <div className="my-1 border-t border-zinc-800" />
-            <button type="button" onClick={() => { close(); window.localStorage.clear(); window.sessionStorage.removeItem('jewelr_partner_session'); window.location.reload(); }} className="flex w-full items-center gap-3 rounded px-3 py-3 text-left text-[10px] uppercase tracking-[.14em] text-stone-500 hover:bg-white/[.05] hover:text-red-300">
+            <button type="button" onClick={() => { close(); onReset(); }} className="flex w-full items-center gap-3 rounded px-3 py-3 text-left text-[10px] uppercase tracking-[.14em] text-stone-500 hover:bg-white/[.05] hover:text-red-300">
               <RotateCcw size={14} /> Clear Session / Reset Demo
             </button>
           </div>

@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CalendarPlus, Check, Copy, Download, ExternalLink, MapPin, Minus, Plus, Send, Trash2, Upload, X, ZoomIn } from 'lucide-react';
 import { getGeminiApiKey } from '@/config/gemini';
 import { atelierPolishBrief, generateJewelryConcept, analyzeReferenceDesign, type VisionAnalysis } from '@/lib/gemini';
-import { fetchRemoteCommissions, subscribeRemoteCommissions, syncCommission } from '@/lib/leadsSync';
+import { declineOwnQuote, fetchOwnBrief, fetchRemoteCommissions, isBriefUuid, recordOwnDeposit, selectOwnWindow, submitBrief, subscribeRemoteCommissions, updateBriefAsPartner } from '@/lib/leadsSync';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { sendMagicLink, signInWithPassword, signOutPartner, usePartnerAccess } from '@/lib/partnerAuth';
+import { PartnerSignIn } from '@/components/PartnerSignIn';
 import { calculateEstimate, calculateEstimateForStudy, computeAccentStoneFee, formatCad, getBudgetLimit, quoteSettlement, tierForFloor, tierNames, isNoStone, resolveAccentVariety, accentStoneVarietyOptions, accentStoneSizeOptions, accentStoneCutOptions, detectAccentStoneCount, autoBumpBudgetTier, type Estimate, type MetalOption } from '@/utils/pricing';
 import { sizingFor } from '@/utils/sizing';
 import { commissionToLead, dispatchNewLead, getLeadByIdWithFallback, leadToCommission, makeCommissionId, mergeRemoteCommissions, jewelerPlatformFeeFor, clientPlatformFeeFor, totalOnlineDepositFor, readAllLeads, readLocalCommission, readLocalCommissions, readCommissionById, subscribeToLeads, updateLead, isQuoteReceived, commissionUpdatedEvent, writeLocalCommission, defaultAccentStones, defaultBackConstruction, defaultGemstoneArrangement, defaultRingStyle, type AccentStoneConfig, type AccentStoneCut, type AccentStonePlacement, type Commission, type CommissionConfig, type CommissionStatus, type GemstoneArrangement, type Lead, type RingStyle } from '@/store/commissionStore';
@@ -60,6 +63,8 @@ function App() {
   const [pendingSyncCount, setPendingSyncCount] = useState<number | null>(null);
   const [visionCache, setVisionCache] = useState<VisionAnalysis | null>(null);
   const [missingId, setMissingId] = useState('');
+  const [briefLoading, setBriefLoading] = useState(false);
+  const partnerAccess = usePartnerAccess();
   const generationRef = useRef(0);
 
   const [commission, setCommission] = useState<Commission | null>(() => {
@@ -103,9 +108,17 @@ function App() {
 
   const showToast = (message: string) => { setToast(message); window.setTimeout(() => { setToast(''); setPendingSyncCount(null); }, 5200); };
   const syncAccentCount = (count: number) => { if (!config.accentStones.enabled) updateConfig('accentStones', { ...config.accentStones, enabled: true, count }); else updateConfig('accentStones', { ...config.accentStones, count }); setPendingSyncCount(null); setToast(''); showToast(`Accent quantity updated to ${count} from your notes.`); };
-  const rememberSync = (piece: Commission) => { void syncCommission(piece).then((result) => { if (result.ok && result.warning) showToast(result.warning); else if (!result.ok && !result.skipped) showToast(result.reason); }); };
+  const reportSync = (result: { ok: boolean; reason?: string; warning?: string; skipped?: boolean }, savedLocally: string) => {
+    if (result.ok) { showToast(result.warning ?? 'Your private brief is with the atelier.'); return; }
+    showToast(result.skipped ? savedLocally : (result.reason ?? 'The atelier network did not keep this change.'));
+  };
   const findPiece = (rawId: string): Commission | null => {
-    const id = decodeURIComponent(rawId).trim().toUpperCase();
+    const decoded = decodeURIComponent(rawId).trim();
+    if (isBriefUuid(decoded)) {
+      const key = decoded.toLowerCase();
+      return readLocalCommissions().find((item) => item.id.toLowerCase() === key) ?? readCommissionById(key);
+    }
+    const id = decoded.toUpperCase();
     const stored = readCommissionById(id) ?? readLocalCommissions().find((item) => item.commission_id.toUpperCase() === id) ?? null;
     if (stored) return stored;
     const lead = getLeadByIdWithFallback(id);
@@ -114,9 +127,9 @@ function App() {
   const pathFor = (next: View, piece?: Commission | null): string => {
     if (next === 'client_pieces_gallery') return '/my-pieces';
     if (next === 'jeweler_portal' || next === 'jeweler_outbound') return '/atelier';
-    if (next === 'jeweler_work_order' && piece) return `/atelier/orders/${piece.commission_id}`;
-    if (next === 'client_confirmed' && piece) return `/commission/${piece.commission_id}/confirmed`;
-    if (next === 'client_dashboard' && piece) return `/commission/${piece.commission_id}`;
+    if (next === 'jeweler_work_order' && piece) return `/atelier/orders/${piece.id}`;
+    if (next === 'client_confirmed' && piece) return `/commission/${piece.id}/confirmed`;
+    if (next === 'client_dashboard' && piece) return `/commission/${piece.id}`;
     if (next === 'not_found') return window.location.pathname;
     return '/';
   };
@@ -145,29 +158,37 @@ function App() {
       const orderMatch = path.match(/^\/atelier\/orders\/([^/]+)$/i);
       if (orderMatch) {
         const piece = findPiece(orderMatch[1]);
-        if (!piece) { setMissingId(decodeURIComponent(orderMatch[1]).toUpperCase()); setView('not_found'); return; }
+        setBriefLoading(false);
+        if (!piece) { setMissingId(decodeURIComponent(orderMatch[1])); setView('not_found'); return; }
         setCommission(piece); setView('jeweler_work_order'); return;
       }
+      const openClient = (raw: string, confirmed: boolean) => {
+        const piece = findPiece(raw);
+        if (piece) {
+          setBriefLoading(false);
+          setCommission(piece);
+          setView(confirmed || piece.status === 'in_production' || piece.status === 'deposit_secured' ? 'client_confirmed' : 'client_dashboard');
+          return;
+        }
+        if (isBriefUuid(raw)) { setMissingId(decodeURIComponent(raw).toLowerCase()); setBriefLoading(true); setView('client_dashboard'); return; }
+        setBriefLoading(false);
+        setMissingId(decodeURIComponent(raw).toUpperCase());
+        setView('not_found');
+      };
       const confirmedMatch = path.match(/^\/commission\/([^/]+)\/confirmed$/i);
-      if (confirmedMatch) {
-        const piece = findPiece(confirmedMatch[1]);
-        if (!piece) { setMissingId(decodeURIComponent(confirmedMatch[1]).toUpperCase()); setView('not_found'); return; }
-        setCommission(piece); setView('client_confirmed'); return;
-      }
+      if (confirmedMatch) { openClient(confirmedMatch[1], true); return; }
       const match = path.match(/^\/commission\/([^/]+)$/i);
-      if (match) {
-        const piece = findPiece(match[1]);
-        if (!piece) { setMissingId(decodeURIComponent(match[1]).toUpperCase()); setView('not_found'); return; }
-        setCommission(piece); setView(piece.status === 'in_production' || piece.status === 'deposit_secured' ? 'client_confirmed' : 'client_dashboard');
-        return;
-      }
-      setMissingId(path); setView('not_found');
+      if (match) { openClient(match[1], false); return; }
+      setBriefLoading(false);
+      setMissingId(path);
+      setView('not_found');
     };
     syncRoute();
     window.addEventListener('popstate', syncRoute);
     return () => window.removeEventListener('popstate', syncRoute);
   }, []);
   useEffect(() => {
+    if (partnerAccess.status !== 'partner') return;
     let cancelled = false;
     const pullRemote = () => {
       void fetchRemoteCommissions().then((remote) => {
@@ -178,7 +199,20 @@ function App() {
     pullRemote();
     const unsubscribe = subscribeRemoteCommissions(pullRemote);
     return () => { cancelled = true; unsubscribe(); };
-  }, []);
+  }, [partnerAccess.status]);
+  useEffect(() => {
+    if (!briefLoading || !isBriefUuid(missingId)) return;
+    let cancelled = false;
+    void fetchOwnBrief(missingId).then((result) => {
+      if (cancelled) return;
+      setBriefLoading(false);
+      if (!result.ok) { setView('not_found'); return; }
+      try { writeLocalCommission(result.commission); } catch { /* the screen can still show the returned brief */ }
+      setCommission(result.commission);
+      setView(result.commission.status === 'in_production' || result.commission.status === 'deposit_secured' ? 'client_confirmed' : 'client_dashboard');
+    });
+    return () => { cancelled = true; };
+  }, [briefLoading, missingId]);
   useEffect(() => {
     const titles: Record<View, string> = {
       studio: 'Studio | JWLR',
@@ -221,7 +255,7 @@ function App() {
   const saveActiveStudy = async () => { const image = studies[activeStudyIndex]?.image ?? generatedImage; if (!image) return; try { const response = await fetch(image); const blob = await response.blob(); const file = new File([blob], `JEWELR-Study-${activeStudyIndex + 1}.png`, { type: 'image/png' }); if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ title: 'My JEWELR Bespoke Concept', text: 'Custom jewelry design created with JEWELR Bespoke Atelier.', files: [file] }); return; } const url = window.URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `JEWELR-Study-${activeStudyIndex + 1}.png`; document.body.appendChild(link); link.click(); document.body.removeChild(link); window.URL.revokeObjectURL(url); } catch { window.open(image, '_blank'); } };
 
   // ---- Quote transmission: 7% jeweler + 7% client fee split ----
-  const acceptQuote = (benchAmount: number, notes: string, windows: string[]) => {
+  const acceptQuote = async (benchAmount: number, notes: string, windows: string[]) => {
     if (!commission) { setView('jeweler_portal'); return; }
     const atelierQuote = benchAmount;
     const clientPlatformFee = clientPlatformFeeFor(atelierQuote);
@@ -257,12 +291,16 @@ function App() {
       } else {
         dispatchNewLead({ ...commissionToLead(updated), id: commission.commission_id, timestamp: commission.created_at, status: 'quote_received' as const, jewelerNetQuote: benchAmount, availableSlots: updated.consultation_windows, commission: updated });
       }
-      rememberSync(updated);
     } catch (err) { showToast(err instanceof Error ? err.message : 'The quote could not be saved on this device.'); return; }
+    const saved = await updateBriefAsPartner(updated);
+    if (!saved.ok) {
+      showToast(saved.skipped ? 'The quote is saved on this device. Sign in on a configured Supabase project to send it.' : saved.reason);
+      if (!saved.skipped) return;
+    }
     navigate('jeweler_outbound', updated);
   };
 
-  const declineQuote = () => {
+  const declineQuote = async () => {
     if (!commission) return;
     const updated: Commission = { ...commission, status: 'declined' as CommissionStatus, updated_at: new Date().toISOString() };
     setCommission(updated);
@@ -270,24 +308,52 @@ function App() {
       writeLocalCommission(updated);
       const existingLead = readAllLeads().find((lead) => lead.id === commission.commission_id);
       if (existingLead) { updateLead({ ...commissionToLead(updated), id: existingLead.id, timestamp: existingLead.timestamp, status: 'declined', commission: updated }); }
-      rememberSync(updated);
     } catch (err) { showToast(err instanceof Error ? err.message : 'The decline could not be saved on this device.'); return; }
+    const saved = await updateBriefAsPartner(updated);
+    if (!saved.ok) { if (!saved.skipped) { showToast(saved.reason); return; } }
     navigate('jeweler_portal');
   };
 
-  const secureDeposit = (selectedWindow: string) => {
+  const applyCommission = (updated: Commission) => {
+    writeLocalCommission(updated);
+    const existingLead = readAllLeads().find((lead) => lead.id === updated.commission_id);
+    if (existingLead) updateLead({ ...commissionToLead(updated), id: existingLead.id, timestamp: existingLead.timestamp, status: updated.status === 'awaiting_review' ? 'pending_review' : updated.status, commission: updated });
+    setCommission(updated);
+  };
+  const secureDeposit = async (selectedWindow: string) => {
     if (!commission || !selectedWindow) return;
+    if (isSupabaseConfigured) {
+      const result = await recordOwnDeposit(commission.id, selectedWindow);
+      if (!result.ok) { showToast(result.reason); return; }
+      const updated = { ...result.commission, deposit_paid_timestamp: new Date().toISOString() };
+      try { applyCommission(updated); } catch (err) { showToast(err instanceof Error ? err.message : 'The deposit was recorded, but this browser could not store the copy.'); }
+      navigate('client_confirmed', updated);
+      return;
+    }
     const atelierQuote = commission.bench_amount ?? 0;
     const bookingDeposit = quoteSettlement(atelierQuote).dueNow;
     const now = new Date().toISOString();
     const updated: Commission = { ...commission, status: 'in_production' as CommissionStatus, deposit_status: 'secured', deposit_amount: bookingDeposit, deposit_paid_timestamp: now, selected_window: selectedWindow, updated_at: now };
-    try {
-      writeLocalCommission(updated);
-      const existingLead = readAllLeads().find((lead) => lead.id === commission.commission_id);
-      if (existingLead) { updateLead({ ...commissionToLead(updated), id: existingLead.id, timestamp: existingLead.timestamp, status: 'in_production', commission: updated }); }
-      rememberSync(updated);
-    } catch (err) { showToast(err instanceof Error ? err.message : 'The deposit could not be saved on this device.'); return; }
+    try { applyCommission(updated); } catch (err) { showToast(err instanceof Error ? err.message : 'The deposit could not be saved on this device.'); return; }
     navigate('client_confirmed', updated);
+  };
+  const declineAsClient = async () => {
+    if (!commission) return;
+    if (isSupabaseConfigured) {
+      const result = await declineOwnQuote(commission.id);
+      if (!result.ok) { showToast(result.reason); return; }
+      try { applyCommission(result.commission); } catch (err) { showToast(err instanceof Error ? err.message : 'The decline was recorded, but this browser could not store the copy.'); setCommission(result.commission); }
+      return;
+    }
+    const updated: Commission = { ...commission, status: 'declined', updated_at: new Date().toISOString() };
+    try { applyCommission(updated); } catch (err) { showToast(err instanceof Error ? err.message : 'The decline could not be saved on this device.'); }
+  };
+  const chooseWindow = (windowId: string) => {
+    if (!commission || !isSupabaseConfigured) return;
+    void selectOwnWindow(commission.id, windowId).then((result) => { if (!result.ok && !result.skipped) showToast(result.reason); });
+  };
+  const resetSession = () => {
+    void signOutPartner().finally(() => { window.localStorage.clear(); window.location.reload(); });
   };
 
   const showHeader = view !== 'generating';
@@ -296,20 +362,22 @@ function App() {
     <div id="top" className="min-h-screen overflow-x-hidden bg-[#0B0F17] text-[#F8F6F0]">
       <ConfigNotice />
       <div key={view} className="view-stage">
-      {showHeader && <SiteHeader menuOpen={menuOpen} setMenuOpen={setMenuOpen} goView={goView} onViewPieces={openPieces} />}
+      {showHeader && <SiteHeader menuOpen={menuOpen} setMenuOpen={setMenuOpen} goView={goView} onViewPieces={openPieces} showPartnerPortal={partnerAccess.status === 'partner'} onReset={resetSession} />}
       {view === 'studio' && <Configurator config={config} updateConfig={updateConfig} sizeOptions={sizeOptions} sizingContext={sizingContext} hasChainControls={hasChainControls} isRingCategory={isRingCategory} isPendantCategory={isPendantCategory} noStone={noStone} minimumBaseline={minimumBaseline} generationError={generationError} polishing={polishing} onPolish={polishBrief} referenceImage={referenceImage} onUpload={uploadReference} onRemove={() => { setReferenceImage(null); setReferenceImageData(null); }} uploadError={uploadError} onCustomize={customize} calculatedAccentSubtotal={computeAccentStoneFee(pricingConfig.accentStones, pricingConfig.stoneType)} />}
       {view === 'studio' && <FloatingLedger price={minimumBaseline} config={config} />}
       {view === 'studio' && <div className="h-14" />}
       {view === 'generating' && <GeneratingScreen onCancel={() => { generationRef.current += 1; setView('studio'); }} />}
       {view === 'reveal' && generatedImage && <Reveal config={config} estimate={estimate} studies={studies} activeStudyIndex={activeStudyIndex} onSelectStudy={(index) => { setActiveStudyIndex(index); setGeneratedImage(studies[index].image); setEstimate(studies[index].estimate); }} onRefine={() => void refineConcept()} onEdit={() => setView('studio')} onZoom={(image) => setZoomImage(image)} onSave={() => void saveActiveStudy()} onDispatch={() => setDispatchOpen(true)} />}
-      {view === 'client_dashboard' && commission && <ClientDashboard commission={commission} onPayDeposit={(windowId) => secureDeposit(windowId)} />}
+      {briefLoading && <main className="mx-auto w-full max-w-xl px-4 py-16 text-center"><p className="text-sm text-stone-400">Opening your brief…</p></main>}
+      {view === 'client_dashboard' && commission && !briefLoading && <ClientDashboard commission={commission} onPayDeposit={(windowId) => void secureDeposit(windowId)} onDeclineQuote={() => void declineAsClient()} onSelectWindow={chooseWindow} />}
       {view === 'client_confirmed' && commission && <ClientConfirmedView commission={commission} onBackToPieces={openPieces} />}
-      {view === 'jeweler_portal' && <JewelerPortal leads={allLeads} onInspect={(lead) => navigate('jeweler_work_order', leadToCommission(lead))} />}
-      {view === 'jeweler_work_order' && commission && <JewelerWorkOrder commission={commission} onAccept={acceptQuote} onDecline={declineQuote} onBack={() => navigate('jeweler_portal')} />}
-      {view === 'jeweler_outbound' && commission && <JewelerOutbound commission={commission} onBackToQueue={() => navigate('jeweler_portal')} onPreviewClient={() => openCommission(commission)} />}
+      {(view === 'jeweler_portal' || view === 'jeweler_work_order' || view === 'jeweler_outbound') && partnerAccess.status !== 'partner' && <PartnerSignIn access={partnerAccess} onPassword={signInWithPassword} onMagicLink={sendMagicLink} onSignOut={signOutPartner} />}
+      {view === 'jeweler_portal' && partnerAccess.status === 'partner' && <JewelerPortal leads={allLeads} partnerEmail={partnerAccess.email} onSignOut={() => void signOutPartner()} onInspect={(lead) => navigate('jeweler_work_order', leadToCommission(lead))} />}
+      {view === 'jeweler_work_order' && partnerAccess.status === 'partner' && commission && <JewelerWorkOrder commission={commission} onAccept={(amount, notes, windows) => void acceptQuote(amount, notes, windows)} onDecline={() => void declineQuote()} onBack={() => navigate('jeweler_portal')} />}
+      {view === 'jeweler_outbound' && partnerAccess.status === 'partner' && commission && <JewelerOutbound commission={commission} onBackToQueue={() => navigate('jeweler_portal')} onPreviewClient={() => openCommission(commission)} />}
       {view === 'client_pieces_gallery' && <ClientPiecesGallery liveCommission={commission} onViewBrief={openCommission} onStartNew={() => navigate('studio')} />}
       {view === 'not_found' && <MissingBrief id={missingId} onStudio={() => navigate('studio')} onPieces={openPieces} />}
-      {dispatchOpen && generatedImage && <DispatchModal config={config} estimate={estimate} image={studies[activeStudyIndex]?.image ?? generatedImage} referenceImage={referenceImage} draftId={draftId} regionOpts={regions} onClose={() => setDispatchOpen(false)} onCreated={(c) => { setCommission(c); const lead = commissionToLead(c); setAllLeads((prev) => [lead, ...prev.filter((l) => l.id !== lead.id)]); setDispatchOpen(false); rememberSync(c); showToast('Your private brief is saved. A partner can open it from the atelier queue.'); navigate('client_dashboard', c); }} />}
+      {dispatchOpen && generatedImage && <DispatchModal config={config} estimate={estimate} image={studies[activeStudyIndex]?.image ?? generatedImage} referenceImage={referenceImage} draftId={draftId} regionOpts={regions} onClose={() => setDispatchOpen(false)} onCreated={(c) => { setCommission(c); const lead = commissionToLead(c); setAllLeads((prev) => [lead, ...prev.filter((l) => l.id !== lead.id)]); setDispatchOpen(false); void submitBrief(c).then((sent) => reportSync(sent, 'Your brief is saved on this device. Add Supabase to send it to the atelier.')); navigate('client_dashboard', c); }} />}
       </div>
       {toast && <div className="fixed bottom-5 left-1/2 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-full border border-amber-300/40 bg-[#17140d] px-5 py-3 text-center text-xs text-amber-100 shadow-2xl"><span>{toast}</span>{pendingSyncCount !== null && <button type="button" onClick={() => syncAccentCount(pendingSyncCount)} className="rounded-full border border-amber-300/50 bg-amber-300/15 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-amber-200 transition hover:bg-amber-300/25">Update to {pendingSyncCount}</button>}</div>}
       {zoomImage && <ZoomModal image={zoomImage} config={config} onClose={() => setZoomImage(null)} />}
@@ -417,18 +485,18 @@ const buildDynamicConsultationWindows = (): { id: string; label: string; date: D
   return slots;
 };
 
-function ClientDashboard({ commission, onPayDeposit }: { commission: Commission; onPayDeposit: (windowId: string) => void }) {
+function ClientDashboard({ commission, onPayDeposit, onDeclineQuote, onSelectWindow }: { commission: Commission; onPayDeposit: (windowId: string) => void; onDeclineQuote: () => void; onSelectWindow: (windowId: string) => void }) {
   const [showPayment, setShowPayment] = useState(false);
   const [selectedWindow, setSelectedWindow] = useState('');
   const [copied, setCopied] = useState(false);
   const declined = commission.status === 'declined';
   const inProduction = commission.status === 'in_production' || commission.status === 'deposit_secured';
   const quoteReady = !declined && !inProduction && isQuoteReceived(commission.status);
-  const copyLink = async () => { const url = `${window.location.origin}/commission/${commission.commission_id}`; try { await navigator.clipboard.writeText(url); setCopied(true); } catch { window.prompt('Copy this tracking link:', url); } window.setTimeout(() => setCopied(false), 1800); };
-  return <main className="mx-auto w-full max-w-xl px-4 py-7"><div className="eyebrow">Commission {commission.commission_id}</div><h1 className="luxury-serif mt-2 text-4xl text-stone-100">{declined ? 'The bench could not take this brief.' : inProduction ? 'Production initiated.' : quoteReady ? 'Bespoke commission agreement' : 'Your brief is in motion.'}</h1><div className="mt-5 flex items-center justify-between rounded-lg border border-amber-400/20 bg-amber-300/[.05] p-4"><div><div className="status-pill">{inProduction ? 'Fitting Confirmed — In Production' : commission.status === 'deposit_secured' ? 'Deposit Secured — In Production' : isQuoteReceived(commission.status) ? 'Quote Ready' : 'Awaiting Bench Review'}</div><p className="mt-3 text-xs leading-5 text-stone-400">Your custom brief has been routed to verified ateliers in {commission.preferred_region}. {inProduction ? 'Your fitting is booked and production has begun.' : 'Check back within 24 hours or bookmark this link.'}</p></div><button onClick={() => void copyLink()} className="ml-3 shrink-0 text-amber-200" title="Copy tracking link"><Copy size={16} /></button></div>{commission.generated_image && <img src={commission.generated_image} alt="Approved studio render" className="mt-6 w-full rounded-xl border border-zinc-800" />}{declined ? <div className="mt-6 rounded-xl border border-red-400/30 bg-red-400/[.06] p-5 text-sm leading-7 text-stone-300">This atelier is at capacity for the brief. Your concept is still saved under My Pieces, and you can commission it with another region.</div> : inProduction ? <ConfirmedDossier commission={commission} /> : quoteReady ? <Agreement commission={commission} selectedWindow={selectedWindow} setSelectedWindow={setSelectedWindow} onPay={() => setShowPayment(true)} /> : <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-5"><p className="text-sm leading-7 text-stone-400">A verified jeweler is reviewing the materials, craftsmanship, and timing for your brief. {copied ? 'Tracking link copied.' : ''}</p></div>}{showPayment && <PaymentModal commission={commission} onClose={() => setShowPayment(false)} onConfirm={() => { onPayDeposit(selectedWindow); setShowPayment(false); }} />}</main>;
+  const copyLink = async () => { const url = `${window.location.origin}/commission/${commission.id}`; try { await navigator.clipboard.writeText(url); setCopied(true); } catch { window.prompt('Copy this private brief link:', url); } window.setTimeout(() => setCopied(false), 1800); };
+  return <main className="mx-auto w-full max-w-xl px-4 py-7"><div className="eyebrow">Commission {commission.commission_id}</div><h1 className="luxury-serif mt-2 text-4xl text-stone-100">{declined ? 'The bench could not take this brief.' : inProduction ? 'Production initiated.' : quoteReady ? 'Bespoke commission agreement' : 'Your brief is in motion.'}</h1><div className="mt-5 flex items-center justify-between rounded-lg border border-amber-400/20 bg-amber-300/[.05] p-4"><div><div className="status-pill">{inProduction ? 'Fitting Confirmed — In Production' : commission.status === 'deposit_secured' ? 'Deposit Secured — In Production' : isQuoteReceived(commission.status) ? 'Quote Ready' : 'Awaiting Bench Review'}</div><p className="mt-3 text-xs leading-5 text-stone-400">Your custom brief has been routed to verified ateliers in {commission.preferred_region}. {inProduction ? 'Your fitting is booked and production has begun.' : 'Check back within 24 hours or bookmark this link.'}</p></div><button onClick={() => void copyLink()} className="ml-3 shrink-0 text-amber-200" title="Copy tracking link"><Copy size={16} /></button></div>{commission.generated_image && <img src={commission.generated_image} alt="Approved studio render" className="mt-6 w-full rounded-xl border border-zinc-800" />}{declined ? <div className="mt-6 rounded-xl border border-red-400/30 bg-red-400/[.06] p-5 text-sm leading-7 text-stone-300">This atelier is at capacity for the brief. Your concept is still saved under My Pieces, and you can commission it with another region.</div> : inProduction ? <ConfirmedDossier commission={commission} /> : quoteReady ? <Agreement commission={commission} selectedWindow={selectedWindow} setSelectedWindow={(value) => { setSelectedWindow(value); onSelectWindow(value); }} onPay={() => setShowPayment(true)} onDecline={onDeclineQuote} /> : <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-5"><p className="text-sm leading-7 text-stone-400">A verified jeweler is reviewing the materials, craftsmanship, and timing for your brief. {copied ? 'Tracking link copied.' : ''}</p></div>}{showPayment && <PaymentModal commission={commission} onClose={() => setShowPayment(false)} onConfirm={() => { onPayDeposit(selectedWindow); setShowPayment(false); }} />}</main>;
 }
 
-function Agreement({ commission, selectedWindow, setSelectedWindow, onPay }: { commission: Commission; selectedWindow: string; setSelectedWindow: (value: string) => void; onPay: () => void }) {
+function Agreement({ commission, selectedWindow, setSelectedWindow, onPay, onDecline }: { commission: Commission; selectedWindow: string; setSelectedWindow: (value: string) => void; onPay: () => void; onDecline: () => void }) {
   const atelierQuote = commission.base_price ?? (commission.bench_amount ?? 0);
   const settlement = quoteSettlement(atelierQuote);
   const totalOnlineDeposit = settlement.dueNow;
@@ -436,7 +504,7 @@ function Agreement({ commission, selectedWindow, setSelectedWindow, onPay }: { c
   const regionLabel = commission.preferred_region?.split(' (')[0] ?? 'Greater Victoria';
   const dynamicWindows = useMemo(() => buildDynamicConsultationWindows(), []);
   const windows = commission.consultation_windows.length > 0 ? commission.consultation_windows : dynamicWindows.map((w) => ({ id: w.id, label: w.label }));
-  return <section className="mt-6 space-y-5"><div className="reveal-card"><div className="eyebrow">Quote ready for review</div><h2 className="luxury-serif mt-2 text-3xl">Your Bespoke Quote is Ready</h2><div className="mt-5 rounded-lg border border-emerald-400/20 bg-emerald-300/[.06] p-4"><div className="flex items-center gap-2"><Check size={14} className="text-emerald-300" /><span className="text-[10px] font-semibold uppercase tracking-[.12em] text-emerald-200">Verified Master Goldsmith · {regionLabel}</span></div><p className="mt-2 text-sm text-stone-100">{commission.jeweler_name ?? 'Official Bespoke Atelier Partner'}</p><p className="mt-1 text-xs leading-5 text-stone-400">Private Atelier Studio · Downtown / Oak Bay Hub. Your brief has been matched with an accredited Vancouver Island master goldsmith. Select your fitting window below to meet at the studio, review physical wax models, and confirm finger sizing.</p></div><p className="mt-4 text-sm text-stone-400">Your selected materials and finish will be confirmed together during the private studio consultation.</p></div><div className="reveal-card"><div className="eyebrow mb-4">Select your consultation / fitting window</div><div className="space-y-2">{windows.map((window) => <button key={window.id} type="button" onClick={() => setSelectedWindow(window.id)} className={`flex w-full items-center gap-3 rounded-lg border p-4 text-left text-sm transition ${selectedWindow === window.id ? 'border-amber-300 bg-amber-300/[.08] text-amber-100' : 'border-zinc-800 text-stone-300 hover:border-amber-400/40'}`}><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selectedWindow === window.id ? 'border-amber-300 bg-amber-300 text-black' : 'border-zinc-600'}`}>{selectedWindow === window.id && <Check size={12} />}</span>{window.label}</button>)}</div><div className="mt-6 space-y-2.5 rounded-lg border border-amber-400/20 bg-amber-300/[.04] p-4 text-sm"><div className="flex justify-between text-stone-300"><span>Bench quote, before tax</span><span className="mono"><Money value={settlement.quote} /> CAD</span></div><div className="flex justify-between text-stone-300"><span>GST 5%</span><span className="mono"><Money value={settlement.gst} /></span></div><div className="flex justify-between text-stone-300"><span>BC PST 7%</span><span className="mono"><Money value={settlement.pst} /></span></div><div className="flex justify-between text-stone-100"><span>Total with tax</span><span className="mono"><Money value={settlement.totalWithTax} /> CAD</span></div><div className="flex justify-between gap-3 text-stone-300"><span>Due now</span><span className="mono shrink-0"><Money value={totalOnlineDeposit} /> CAD</span></div><div className="flex justify-between gap-3 border-t border-amber-400/20 pt-2 font-medium text-amber-100"><span>Balance at the studio</span><span className="mono shrink-0"><Money value={balanceDueAtStudio} /> CAD</span></div></div><ul className="mt-5 space-y-2 text-[11px] leading-5 text-stone-300"><li className="flex items-start gap-2"><Check size={13} className="mt-0.5 shrink-0 text-emerald-300" /><span>The pre-tax portion of this deposit ({formatCad(settlement.depositPreTax)}) is credited to the bench quote. GST and PST on the deposit are tax, not an extra fee.</span></li><li className="flex items-start gap-2"><Check size={13} className="mt-0.5 shrink-0 text-emerald-300" /><span>Includes in-person finger sizing &amp; physical 3D wax model inspection</span></li><li className="flex items-start gap-2"><Check size={13} className="mt-0.5 shrink-0 text-emerald-300" /><span>Stated bench price ({formatCad(atelierQuote)} CAD) is locked — no hidden surcharges</span></li><li className="flex items-start gap-2"><Check size={13} className="mt-0.5 shrink-0 text-emerald-300" /><span>Balance of {formatCad(balanceDueAtStudio)} collected at the counter only after your final in-person approval</span></li></ul><button type="button" onClick={onPay} disabled={!selectedWindow} className="atelier-cta mt-5 flex w-full items-center justify-center gap-2 px-4 py-4 text-[11px] font-bold uppercase tracking-[.14em] disabled:cursor-not-allowed disabled:opacity-40">Confirm Fitting &amp; Pay {formatCad(totalOnlineDeposit)} Online Deposit <ArrowRight size={14} /></button><p className="mt-3 text-center text-[10px] leading-4 text-stone-500">Secures your bench slot and initiates wax/casting prep.</p></div></section>;
+  return <section className="mt-6 space-y-5"><div className="reveal-card"><div className="eyebrow">Quote ready for review</div><h2 className="luxury-serif mt-2 text-3xl">Your Bespoke Quote is Ready</h2><div className="mt-5 rounded-lg border border-emerald-400/20 bg-emerald-300/[.06] p-4"><div className="flex items-center gap-2"><Check size={14} className="text-emerald-300" /><span className="text-[10px] font-semibold uppercase tracking-[.12em] text-emerald-200">Verified Master Goldsmith · {regionLabel}</span></div><p className="mt-2 text-sm text-stone-100">{commission.jeweler_name ?? 'Official Bespoke Atelier Partner'}</p><p className="mt-1 text-xs leading-5 text-stone-400">Private Atelier Studio · Downtown / Oak Bay Hub. Your brief has been matched with an accredited Vancouver Island master goldsmith. Select your fitting window below to meet at the studio, review physical wax models, and confirm finger sizing.</p></div><p className="mt-4 text-sm text-stone-400">Your selected materials and finish will be confirmed together during the private studio consultation.</p></div><div className="reveal-card"><div className="eyebrow mb-4">Select your consultation / fitting window</div><div className="space-y-2">{windows.map((window) => <button key={window.id} type="button" onClick={() => setSelectedWindow(window.id)} className={`flex w-full items-center gap-3 rounded-lg border p-4 text-left text-sm transition ${selectedWindow === window.id ? 'border-amber-300 bg-amber-300/[.08] text-amber-100' : 'border-zinc-800 text-stone-300 hover:border-amber-400/40'}`}><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selectedWindow === window.id ? 'border-amber-300 bg-amber-300 text-black' : 'border-zinc-600'}`}>{selectedWindow === window.id && <Check size={12} />}</span>{window.label}</button>)}</div><div className="mt-6 space-y-2.5 rounded-lg border border-amber-400/20 bg-amber-300/[.04] p-4 text-sm"><div className="flex justify-between text-stone-300"><span>Bench quote, before tax</span><span className="mono"><Money value={settlement.quote} /> CAD</span></div><div className="flex justify-between text-stone-300"><span>GST 5%</span><span className="mono"><Money value={settlement.gst} /></span></div><div className="flex justify-between text-stone-300"><span>BC PST 7%</span><span className="mono"><Money value={settlement.pst} /></span></div><div className="flex justify-between text-stone-100"><span>Total with tax</span><span className="mono"><Money value={settlement.totalWithTax} /> CAD</span></div><div className="flex justify-between gap-3 text-stone-300"><span>Due now</span><span className="mono shrink-0"><Money value={totalOnlineDeposit} /> CAD</span></div><div className="flex justify-between gap-3 border-t border-amber-400/20 pt-2 font-medium text-amber-100"><span>Balance at the studio</span><span className="mono shrink-0"><Money value={balanceDueAtStudio} /> CAD</span></div></div><ul className="mt-5 space-y-2 text-[11px] leading-5 text-stone-300"><li className="flex items-start gap-2"><Check size={13} className="mt-0.5 shrink-0 text-emerald-300" /><span>The pre-tax portion of this deposit ({formatCad(settlement.depositPreTax)}) is credited to the bench quote. GST and PST on the deposit are tax, not an extra fee.</span></li><li className="flex items-start gap-2"><Check size={13} className="mt-0.5 shrink-0 text-emerald-300" /><span>Includes in-person finger sizing &amp; physical 3D wax model inspection</span></li><li className="flex items-start gap-2"><Check size={13} className="mt-0.5 shrink-0 text-emerald-300" /><span>Stated bench price ({formatCad(atelierQuote)} CAD) is locked — no hidden surcharges</span></li><li className="flex items-start gap-2"><Check size={13} className="mt-0.5 shrink-0 text-emerald-300" /><span>Balance of {formatCad(balanceDueAtStudio)} collected at the counter only after your final in-person approval</span></li></ul><button type="button" onClick={onPay} disabled={!selectedWindow} className="atelier-cta mt-5 flex w-full items-center justify-center gap-2 px-4 py-4 text-[11px] font-bold uppercase tracking-[.14em] disabled:cursor-not-allowed disabled:opacity-40">Confirm Fitting &amp; Pay {formatCad(totalOnlineDeposit)} Online Deposit <ArrowRight size={14} /></button><button type="button" onClick={onDecline} className="w-full py-3 text-[10px] uppercase tracking-[.14em] text-stone-500 hover:text-red-300">Decline this quote</button><p className="mt-3 text-center text-[10px] leading-4 text-stone-500">Secures your bench slot and initiates wax/casting prep.</p></div></section>;
 }
 
 function PaymentModal({ commission, onClose, onConfirm }: { commission: Commission; onClose: () => void; onConfirm: () => void }) {
@@ -481,14 +549,12 @@ function ClientConfirmedView({ commission, onBackToPieces }: { commission: Commi
 }
 
 // ============= JEWELER PORTAL =============
-function JewelerPortal({ leads, onInspect }: { leads: Lead[]; onInspect: (lead: Lead) => void }) {
-  const [signedIn, setSignedIn] = useState(() => window.sessionStorage.getItem('jewelr_partner_session') === '1');
+function JewelerPortal({ leads, onInspect, partnerEmail, onSignOut }: { leads: Lead[]; onInspect: (lead: Lead) => void; partnerEmail: string | null; onSignOut: () => void }) {
   const [activeRegion, setActiveRegion] = useState('All');
   const portalRegions = ['All', ...regions];
-  if (!signedIn) return <main className="mx-auto flex min-h-[80vh] w-full max-w-xl items-center px-4 py-10"><div className="w-full rounded-2xl border border-zinc-800 bg-zinc-950/70 p-6"><div className="eyebrow">Verified partner access</div><h1 className="luxury-serif mt-2 text-4xl">Atelier partner sign-in</h1><p className="mt-3 text-sm leading-6 text-stone-500">Choose a demo bench identity to inspect incoming commission work orders.</p><div className="mt-6 space-y-3">{['Official Bespoke Atelier Partner (Victoria, BC)', 'Harbour Bench Craft (Nanaimo, BC)'].map((name) => <button key={name} onClick={() => { window.sessionStorage.setItem('jewelr_partner_session', '1'); setSignedIn(true); }} className="flex w-full items-center justify-between rounded-lg border border-zinc-800 p-4 text-left text-sm text-stone-300 hover:border-amber-400/40 hover:text-amber-200"><span>{name}</span><ArrowRight size={15} /></button>)}</div></div></main>;
   const regionCount = (region: string) => region === 'All' ? leads.length : leads.filter((lead) => lead.region?.toLowerCase().includes(region.toLowerCase())).length;
   const filteredLeads = activeRegion === 'All' ? leads : leads.filter((lead) => lead.region?.toLowerCase().includes(activeRegion.toLowerCase()));
-  return <main className="mx-auto w-full max-w-3xl px-4 py-7"><div className="eyebrow">Jeweler network / inbound queue</div><h1 className="luxury-serif mt-2 text-4xl">Bench work orders</h1><div className="sticky top-0 z-30 mt-5 flex flex-wrap gap-2 border-b border-zinc-800/60 bg-[#080809]/90 py-3 backdrop-blur">{portalRegions.map((region) => <button key={region} onClick={() => setActiveRegion(region)} className={`rounded-full border px-3 py-1.5 text-[10px] font-medium uppercase tracking-[.12em] transition ${activeRegion === region ? 'border-amber-300/60 bg-amber-300/10 text-amber-200' : 'border-zinc-800 text-stone-500 hover:border-amber-400/30 hover:text-stone-300'}`}>{region === 'All' ? 'All Vancouver Island' : region} ({regionCount(region)})</button>)}</div><div className="mt-5 space-y-3">{filteredLeads.length === 0 ? <div className="rounded-xl border border-zinc-800 p-6 text-sm text-stone-500">No client commissions have been dispatched in this region yet.</div> : filteredLeads.map((lead) => <div key={lead.id} className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 hover:border-amber-400/40"><div className="flex gap-4"><img src={lead.imageUrl ?? '/jewlr-emblem.png'} alt="Commission concept" className="h-20 w-20 shrink-0 rounded-lg border border-zinc-800 object-cover" /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm text-stone-200">Private Client Brief #{lead.id}</span><span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-300/[.08] px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.08em] text-amber-200"><MapPin size={10} /> {lead.region}</span>{isQuoteReceived(lead.status) && <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-300/[.08] px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.08em] text-emerald-200">Quote Sent • Awaiting Client Deposit</span>}{lead.status === 'deposit_secured' && <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-300/[.1] px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.08em] text-amber-100">Deposit Secured</span>}{lead.status === 'declined' && <span className="inline-flex items-center gap-1 rounded-full border border-red-400/30 bg-red-300/[.08] px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.08em] text-red-300">Declined</span>}</div><p className="mt-2 text-xs text-stone-400">{lead.specs.category} · {lead.specs.metal} · {lead.specs.stone} · {lead.specs.cut} · {lead.specs.carat}</p><p className="mt-1 text-xs text-stone-500">Target {lead.commission.configuration.budget} · Retail {formatCad(lead.breakdown.totalRetail)} CAD</p><button type="button" onClick={() => onInspect(lead)} className="mt-3 inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.14em] text-amber-200">Inspect & Quote <ArrowRight size={13} /></button></div></div></div>)}</div></main>;
+  return <main className="mx-auto w-full max-w-3xl px-4 py-7"><div className="flex items-end justify-between gap-3"><div><div className="eyebrow">Jeweler network / inbound queue</div><h1 className="luxury-serif mt-2 text-4xl">Bench work orders</h1><p className="mt-2 text-xs text-stone-500">{partnerEmail}</p></div><button type="button" onClick={onSignOut} className="shrink-0 text-[10px] uppercase tracking-[.14em] text-stone-500 hover:text-amber-200">Sign out</button></div><div className="sticky top-0 z-30 mt-5 flex flex-wrap gap-2 border-b border-zinc-800/60 bg-[#080809]/90 py-3 backdrop-blur">{portalRegions.map((region) => <button key={region} onClick={() => setActiveRegion(region)} className={`rounded-full border px-3 py-1.5 text-[10px] font-medium uppercase tracking-[.12em] transition ${activeRegion === region ? 'border-amber-300/60 bg-amber-300/10 text-amber-200' : 'border-zinc-800 text-stone-500 hover:border-amber-400/30 hover:text-stone-300'}`}>{region === 'All' ? 'All Vancouver Island' : region} ({regionCount(region)})</button>)}</div><div className="mt-5 space-y-3">{filteredLeads.length === 0 ? <div className="rounded-xl border border-zinc-800 p-6 text-sm text-stone-500">No client commissions have been dispatched in this region yet.</div> : filteredLeads.map((lead) => <div key={lead.id} className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 hover:border-amber-400/40"><div className="flex gap-4"><img src={lead.imageUrl ?? '/jewlr-emblem.png'} alt="Commission concept" className="h-20 w-20 shrink-0 rounded-lg border border-zinc-800 object-cover" /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm text-stone-200">Private Client Brief #{lead.id}</span><span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-300/[.08] px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.08em] text-amber-200"><MapPin size={10} /> {lead.region}</span>{isQuoteReceived(lead.status) && <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-300/[.08] px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.08em] text-emerald-200">Quote Sent • Awaiting Client Deposit</span>}{lead.status === 'deposit_secured' && <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-300/[.1] px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.08em] text-amber-100">Deposit Secured</span>}{lead.status === 'declined' && <span className="inline-flex items-center gap-1 rounded-full border border-red-400/30 bg-red-300/[.08] px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.08em] text-red-300">Declined</span>}</div><p className="mt-2 text-xs text-stone-400">{lead.specs.category} · {lead.specs.metal} · {lead.specs.stone} · {lead.specs.cut} · {lead.specs.carat}</p><p className="mt-1 text-xs text-stone-500">Target {lead.commission.configuration.budget} · Retail {formatCad(lead.breakdown.totalRetail)} CAD</p><button type="button" onClick={() => onInspect(lead)} className="mt-3 inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.14em] text-amber-200">Inspect & Quote <ArrowRight size={13} /></button></div></div></div>)}</div></main>;
 }
 
 // ============= JEWELER WORK ORDER =============

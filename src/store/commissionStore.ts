@@ -119,6 +119,7 @@ export const writeLocalCommission = (commission: Commission): void => {
   safeSetJson(commissionStorageKey, commission);
   window.localStorage.setItem(activeIdStorageKey, commission.commission_id);
   safeSetJson(commissionByIdKey(commission.commission_id), commission);
+  if (commission.id && commission.id !== commission.commission_id) safeSetJson(commissionByIdKey(commission.id), commission);
   window.dispatchEvent(new Event(commissionUpdatedEvent));
 };
 
