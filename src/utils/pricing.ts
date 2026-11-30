@@ -65,7 +65,14 @@ export type Estimate = {
   accentStoneFee: number;
   noteSpecifiedAccent: NoteSpecifiedAccent;
   noteSpecifiedAccentFee: number;
+  /** Pre-tax atelier subtotal in CAD. */
   total: number;
+  /** GST at 5% of `total`, rounded to the nearest dollar. */
+  gst: number;
+  /** BC PST at 7% of `total`, rounded to the nearest dollar. Jewellery is taxable goods. */
+  pst: number;
+  /** What the client pays: subtotal + GST + PST. */
+  totalWithTax: number;
   minEstimate: number;
   maxEstimate: number;
   budgetLimit: number;
@@ -80,6 +87,44 @@ export type Estimate = {
   repeatingBracelet: RepeatingBraceletAdjustment;
 };
 
+/**
+ * Pure-metal spot bids in CAD per gram on 30 Nov 2026.
+ * Kitco Canada (kitco.com/price/canada), about 19:11 UTC: gold C$5,189.59/oz,
+ * silver C$61.41/oz, platinum C$1,866.07/oz, with USD/CAD at 1.4278.
+ * Converted with a 31.1035 g troy ounce. This is the bid, not a foundry invoice,
+ * and it will drift. Stone prices below are this studio's CAD retail schedule,
+ * not a live diamond market feed.
+ */
+export const METAL_SPOT_CAD_PER_GRAM = { gold: 166.85, silver: 1.97, platinum: 60.0 } as const;
+export const METAL_SPOT_AS_OF = '2026-11-30';
+export const BC_GST_RATE = 0.05;
+export const BC_PST_RATE = 0.07;
+
+export type QuoteSettlement = {
+  quote: number;
+  gst: number;
+  pst: number;
+  totalWithTax: number;
+  depositPreTax: number;
+  depositGst: number;
+  depositPst: number;
+  dueNow: number;
+  balanceDue: number;
+};
+
+/** GST and PST are each calculated on the pre-tax amount. The two payments together equal the tax-inclusive total. */
+export const quoteSettlement = (preTaxQuote: number): QuoteSettlement => {
+  const quote = Math.max(0, Math.round(preTaxQuote));
+  const gst = Math.round(quote * BC_GST_RATE);
+  const pst = Math.round(quote * BC_PST_RATE);
+  const totalWithTax = quote + gst + pst;
+  const depositPreTax = Math.round(quote * 0.14);
+  const depositGst = Math.round(depositPreTax * BC_GST_RATE);
+  const depositPst = Math.round(depositPreTax * BC_PST_RATE);
+  const dueNow = depositPreTax + depositGst + depositPst;
+  return { quote, gst, pst, totalWithTax, depositPreTax, depositGst, depositPst, dueNow, balanceDue: totalWithTax - dueNow };
+};
+
 const stoneConfig: Record<string, { oneCaratCad: number; category: 'semi-precious' | 'lab' | 'natural' | 'precious-color' | 'none' }> = {
   'None (Solid Metalwork / No Gemstones)': { oneCaratCad: 0, category: 'none' },
   'None (Pure Sculptural Metalwork)': { oneCaratCad: 0, category: 'none' },
@@ -92,7 +137,8 @@ const stoneConfig: Record<string, { oneCaratCad: number; category: 'semi-preciou
   'Pigeon Blood Ruby': { oneCaratCad: 1200, category: 'precious-color' },
 };
 
-export const studyMultipliers = [1.0, 1.14, 0.92];
+/** Photo studies no longer change the price. Kept so older callers can still index a study. */
+export const studyMultipliers = [1, 1, 1];
 
 export const accentStoneVarietyOptions = [
   'Match Center Gemstone', 'Pigeon Blood Ruby', 'Natural Mined Diamond', 'Lab-Grown Diamond',
@@ -146,17 +192,17 @@ export const computeAccentStoneFee = (accent: AccentStoneConfig, centerStoneType
 export type StudyEstimate = { studyIndex: number; estimate: Estimate };
 
 const budgetLimits: Record<string, number> = {
-  '$1,800–$2,800 CAD': 2499,
-  '$2,800–$4,200 CAD': 5499,
-  '$4,200–$6,500 CAD': 11999,
+  '$1,800–$2,800 CAD': 2800,
+  '$2,800–$4,200 CAD': 4200,
+  '$4,200–$6,500 CAD': 6500,
   '$6,500–$10,000+ CAD': 100000,
 };
 
 const budgetMinLimits: Record<string, number> = {
   '$1,800–$2,800 CAD': 0,
-  '$2,800–$4,200 CAD': 2500,
-  '$4,200–$6,500 CAD': 5500,
-  '$6,500–$10,000+ CAD': 12000,
+  '$2,800–$4,200 CAD': 2800,
+  '$4,200–$6,500 CAD': 4200,
+  '$6,500–$10,000+ CAD': 6500,
 };
 
 const budgetOrder: string[] = [
@@ -167,13 +213,13 @@ const budgetOrder: string[] = [
 ];
 
 export const tierForFloor = (floor: number): string => {
-  if (floor < 2500) return budgetOrder[0];
-  if (floor < 5500) return budgetOrder[1];
-  if (floor < 12000) return budgetOrder[2];
+  if (floor < 2800) return budgetOrder[0];
+  if (floor < 4200) return budgetOrder[1];
+  if (floor < 6500) return budgetOrder[2];
   return budgetOrder[3];
 };
 
-export const autoBumpBudgetTier = (floor: number, _selectedTier: string): string => tierForFloor(floor);
+export const autoBumpBudgetTier = (floor: number): string => tierForFloor(floor);
 
 export const getBudgetLimit = (tier: string): number => budgetLimits[tier] ?? 2500;
 export const getBudgetMin = (tier: string): number => budgetMinLimits[tier] ?? 0;
@@ -423,22 +469,6 @@ const ringWeightClassFor = (input: PricingInput): RingWeightClass => {
   return input.backConstruction === 'solid' ? 'heavy-solid' : 'heavy-hollow';
 };
 
-const ringMetalFloor: Record<'Silver' | '10k' | '14k' | '18k' | 'Platinum', Record<RingWeightClass, number>> = {
-  Silver: { delicate: 480, 'heavy-hollow': 650, 'heavy-solid': 780 },
-  '10k': { delicate: 1180, 'heavy-hollow': 1550, 'heavy-solid': 2120 },
-  '14k': { delicate: 1450, 'heavy-hollow': 1980, 'heavy-solid': 2790 },
-  '18k': { delicate: 1720, 'heavy-hollow': 2380, 'heavy-solid': 3450 },
-  Platinum: { delicate: 1690, 'heavy-hollow': 2290, 'heavy-solid': 3280 },
-};
-
-const ringMetalKeyFor = (metal: MetalOption): 'Silver' | '10k' | '14k' | '18k' | 'Platinum' => {
-  if (metal.family === 'Silver') return 'Silver';
-  if (metal.family === 'Platinum') return 'Platinum';
-  if (/18k/i.test(metal.label)) return '18k';
-  if (/14k/i.test(metal.label)) return '14k';
-  return '10k';
-};
-
 const ringWeightFor = (metal: MetalOption, weightClass: RingWeightClass): number => {
   if (metal.family === 'Platinum') return weightClass === 'delicate' ? 7.5 : weightClass === 'heavy-hollow' ? 12.5 : 22;
   return weightClass === 'delicate' ? 4.5 : weightClass === 'heavy-hollow' ? 8 : 14.5;
@@ -510,7 +540,21 @@ type LineItems = {
   repeatingBracelet: RepeatingBraceletAdjustment;
 };
 
-const computeLineItems = (input: PricingInput, studyMultiplier = 1.0): LineItems => {
+const alloyPurityFor = (metal: MetalOption): number => {
+  if (metal.family === 'Silver') return 0.925;
+  if (metal.family === 'Platinum') return 0.95;
+  if (/18k/i.test(metal.label)) return 0.75;
+  if (/10k/i.test(metal.label)) return 0.417;
+  return 0.585;
+};
+
+const spotCadPerGram = (metal: MetalOption): number => {
+  if (metal.family === 'Platinum') return METAL_SPOT_CAD_PER_GRAM.platinum;
+  if (metal.family === 'Silver') return METAL_SPOT_CAD_PER_GRAM.silver;
+  return METAL_SPOT_CAD_PER_GRAM.gold;
+};
+
+const computeLineItems = (input: PricingInput): LineItems => {
   const parsedTextFeatures = parseTextFeatures(input.motif);
   const noStone = isNoStone(input.stoneType);
   const stoneCfg = stoneConfig[input.stoneType] ?? stoneConfig['None (Solid Metalwork / No Gemstones)'];
@@ -522,31 +566,21 @@ const computeLineItems = (input: PricingInput, studyMultiplier = 1.0): LineItems
 
   const chainWeight = getChainWeight(input.category, input.chainLength, input.chainStyle, input.includeMatchingChain);
   const chainAssemblyFee = chainWeight > 0 ? 45 : 0;
-  let weight = getBaseWeight(input.category, input.motif, input.size, input.backConstruction, input.ringStyle) * input.metal.densityFactor;
-  if (input.category === 'Pendant / Medallion') weight += 0.3 * input.metal.densityFactor;
+  let weight = getBaseWeight(input.category, input.motif, input.size, input.backConstruction, input.ringStyle);
+  if (input.category === 'Pendant / Medallion') weight += 0.3;
   if (tier.level >= 2) weight += 0.8;
-  if (noStone) weight += 1.2;
-  if (input.category === 'Ring') {
-    const selectedRingSize = Number.parseFloat(input.size ?? '7.0') || 7.0;
-    const baseSize = 7.0;
-    const sizeDelta = selectedRingSize - baseSize;
-    weight = weight * (1 + (sizeDelta * 0.06));
-  }
-  weight = Number((weight + chainWeight * input.metal.densityFactor).toFixed(1));
-  weight = Number((weight * studyMultiplier).toFixed(1));
+  if (noStone && input.category !== 'Chain Only') weight += 1.2;
   if (input.category === 'Ring') {
     const weightClass = ringWeightClassFor(input);
-    weight = Number((ringWeightFor(input.metal, weightClass) * (1 + Math.max(0, Number.parseFloat(input.size ?? '7.0') - 7) / 0.5 * 0.03)).toFixed(1));
+    weight = ringWeightFor(input.metal, weightClass) * (1 + Math.max(0, (Number.parseFloat(input.size ?? '7.0') || 7) - 7) / 0.5 * 0.03);
   }
+  weight = Number((weight + chainWeight).toFixed(1));
 
-  const metalSpotRate = input.metal.family === 'Platinum' ? 60.13 : input.metal.family === 'Gold' ? 95.9 : 1.84;
-  const alloyPurity = input.metal.family === 'Platinum' ? 0.95 : /18k/i.test(input.metal.label) ? 0.75 : input.metal.family === 'Gold' ? 0.585 : 1;
-  const castingAllowance = input.metal.family === 'Silver' ? 150 : 350;
-  const calculatedMetalCost = Math.round(weight * alloyPurity * metalSpotRate + castingAllowance);
-  const metalCost = calculatedMetalCost;
-  const metalRetail = input.category === 'Ring'
-    ? Math.round(ringMetalFloor[ringMetalKeyFor(input.metal)][ringWeightClassFor(input)] * (1 + Math.max(0, Number.parseFloat(input.size ?? '7.0') - 7) / 0.5 * 0.03) * studyMultiplier)
-    : calculatedMetalCost;
+  const purity = alloyPurityFor(input.metal);
+  const materialCost = weight * purity * spotCadPerGram(input.metal);
+  const castingAllowance = input.metal.family === 'Silver' ? 40 : input.metal.family === 'Platinum' ? 240 : 175;
+  const metalCost = Math.round(materialCost);
+  const metalRetail = Math.round(materialCost * input.metal.metalMarkup + castingAllowance);
 
   const caratIsAccentPave = input.carat === 'Accent Pavé Only';
   const arrangement = input.gemstoneArrangement ?? 'center-and-accents';
@@ -559,21 +593,18 @@ const computeLineItems = (input: PricingInput, studyMultiplier = 1.0): LineItems
   const stoneRetail = stoneCost;
   const settingFee = 0;
 
-  const cadFee = 0;
+  const cadFee = input.category === 'Chain Only' ? 0 : input.metal.cadFee;
   const complexSetting = tier.level >= 3 || /hand[- ]?engraved|complex cathedral|portrait|continuous engraving/i.test(input.motif);
   const multiStoneSetting = Boolean(input.accentStones?.enabled && input.accentStones.count > 0) || /halo|three[- ]stone|pav[eé]|side stone/i.test(input.motif);
-  const benchBase = complexSetting ? 1250 : multiStoneSetting ? 950 : 650;
-  const sideStoneAllowance = input.accentStones?.enabled && input.accentStones.count > 0
-    ? input.accentStones.count * 260
-    : 0;
-  let benchLabor = Math.round((benchBase + sideStoneAllowance) * studyMultiplier) + chainAssemblyFee;
-  const sculpturalFee = input.category === 'Ring' ? Math.round(ringReliefFeeFor(input.motif) * studyMultiplier) : Math.round(tier.fee * studyMultiplier);
+  const repeatingBracelet = resolveRepeatingBracelet(input);
+  const benchHours = repeatingBracelet.active ? repeatingBracelet.benchHours : input.metal.benchHours * (complexSetting ? 1.5 : multiStoneSetting ? 1.25 : 1);
+  let benchLabor = Math.round(input.metal.benchRate * benchHours) + chainAssemblyFee;
+  const sculpturalFee = input.category === 'Ring' ? ringReliefFeeFor(input.motif) : tier.fee;
   const sculpturalLabel = tier.label;
 
-  const repeatingBracelet = resolveRepeatingBracelet(input);
   const detectedAccent = detectAccentStoneCount(input.motif);
   const structuredAccent = (centerOnlyMode ? 0 : (input.accentStones?.enabled ? computeAccentStoneFee(input.accentStones, input.stoneType) : 0));
-  const noteSpecifiedAccentFee = centerOnlyMode ? 0 : (noteSpecifiedAccent ? Math.round((noteSpecifiedAccent.perStoneCost + noteSpecifiedAccent.settingFeePerStone) * noteSpecifiedAccent.count) : 0);
+  const noteSpecifiedAccentFee = centerOnlyMode || structuredAccent > 0 ? 0 : (noteSpecifiedAccent ? Math.round((noteSpecifiedAccent.perStoneCost + noteSpecifiedAccent.settingFeePerStone) * noteSpecifiedAccent.count) : 0);
   const hasAccentStones = !centerOnlyMode && (!noStone || structuredAccent > 0 || noteSpecifiedAccentFee > 0 || repeatingBracelet.active) && (parsedTextFeatures.accentStones || caratIsAccentPave || detectedAccent !== null || structuredAccent > 0 || noteSpecifiedAccentFee > 0 || repeatingBracelet.active);
 
   let accentStoneFee: number;
@@ -590,15 +621,9 @@ const computeLineItems = (input: PricingInput, studyMultiplier = 1.0): LineItems
     accentStoneFee = 0;
   }
 
-  if (noteSpecifiedAccent) {
-    benchLabor += 60;
-  }
-  if (repeatingBracelet.active) {
-    benchLabor = Math.round(input.metal.benchRate * repeatingBracelet.benchHours * studyMultiplier) + chainAssemblyFee;
-  }
+  if (noteSpecifiedAccentFee > 0) benchLabor += 60;
 
-  const ringTotal = metalRetail + stoneRetail + accentStoneFee + noteSpecifiedAccentFee + sculpturalFee;
-  const total = input.category === 'Ring' ? ringTotal : metalRetail + stoneRetail + settingFee + cadFee + benchLabor + sculpturalFee + accentStoneFee + noteSpecifiedAccentFee;
+  const total = metalRetail + stoneRetail + settingFee + cadFee + benchLabor + sculpturalFee + accentStoneFee + noteSpecifiedAccentFee;
   return {
     weight,
     metalCost,
@@ -634,10 +659,11 @@ export const calculateMinimumBaseline = (input: PricingInput): number => compute
 export const calculateEstimate = (input: PricingInput): Estimate => calculateEstimateForStudy(input, 0);
 
 export const calculateEstimateForStudy = (input: PricingInput, studyIndex: number): Estimate => {
-  const multiplier = studyMultipliers[studyIndex] ?? 1.0;
-  const items = computeLineItems(input, multiplier);
+  void studyMultipliers[studyIndex];
+  const items = computeLineItems(input);
   const budgetLimit = getBudgetLimit(input.budget);
-  const isOverBudget = items.total > budgetLimit;
+  const settlement = quoteSettlement(items.total);
+  const isOverBudget = settlement.totalWithTax > budgetLimit;
 
   const total = items.total;
   const metalRetail = items.metalRetail;
@@ -650,7 +676,7 @@ export const calculateEstimateForStudy = (input: PricingInput, studyIndex: numbe
   const noteSpecifiedAccentFee = items.noteSpecifiedAccentFee;
 
   const minEstimate = total;
-  const maxEstimate = Math.round(minEstimate * 1.28);
+  const maxEstimate = Math.round(minEstimate * 1.2);
 
   return {
     weight: items.weight,
@@ -667,6 +693,9 @@ export const calculateEstimateForStudy = (input: PricingInput, studyIndex: numbe
     noteSpecifiedAccent: items.noteSpecifiedAccent,
     noteSpecifiedAccentFee,
     total,
+    gst: settlement.gst,
+    pst: settlement.pst,
+    totalWithTax: settlement.totalWithTax,
     minEstimate,
     maxEstimate,
     budgetLimit,

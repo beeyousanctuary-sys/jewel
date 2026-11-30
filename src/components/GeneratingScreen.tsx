@@ -7,7 +7,7 @@ const ATELIER_PHASES = [
   { eyebrow: 'FINAL ATELIER REVEAL', text: 'Rendering directional studio lighting and macro luster studies...' },
 ] as const;
 
-export function GeneratingScreen() {
+export function GeneratingScreen({ onCancel }: { onCancel: () => void }) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [phase, setPhase] = useState(0);
   const [visible, setVisible] = useState(true);
@@ -42,6 +42,7 @@ export function GeneratingScreen() {
         <div className="atelier-progress atelier-progress-delicate" aria-hidden="true">
           <span className="atelier-progress-fill" />
         </div>
+        <button type="button" onClick={onCancel} className="mt-8 text-[10px] uppercase tracking-[.16em] text-stone-500 hover:text-amber-200">Cancel and return to the brief</button>
       </div>
     </main>
   );

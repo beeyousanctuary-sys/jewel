@@ -115,10 +115,10 @@ export const readLocalCommission = (): Commission | null => {
 export const writeLocalCommission = (commission: Commission): void => {
   const commissions = readLocalCommissions().filter((item) => item.commission_id !== commission.commission_id);
   commissions.unshift(commission);
-  window.localStorage.setItem(commissionsStorageKey, JSON.stringify(commissions));
-  window.localStorage.setItem(commissionStorageKey, JSON.stringify(commission));
+  safeSetJson(commissionsStorageKey, commissions);
+  safeSetJson(commissionStorageKey, commission);
   window.localStorage.setItem(activeIdStorageKey, commission.commission_id);
-  window.localStorage.setItem(commissionByIdKey(commission.commission_id), JSON.stringify(commission));
+  safeSetJson(commissionByIdKey(commission.commission_id), commission);
   window.dispatchEvent(new Event(commissionUpdatedEvent));
 };
 
@@ -179,7 +179,7 @@ export const readAllLeads = (): Lead[] => {
       const legacy = JSON.parse(legacyRaw) as Lead[];
       if (legacy.length > 0) {
         leads = legacy;
-        window.localStorage.setItem(allLeadsStorageKey, JSON.stringify(legacy));
+        try { window.localStorage.setItem(allLeadsStorageKey, JSON.stringify(legacy)); } catch { /* keep the in-memory copy */ }
       }
     } catch { /* ignore */ }
   }
@@ -187,6 +187,34 @@ export const readAllLeads = (): Lead[] => {
 };
 
 const notifyLeadsChanged = (): void => { window.dispatchEvent(new Event(leadsChangedEvent)); };
+
+const dropImageFields = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(dropImageFields);
+  if (!value || typeof value !== 'object') return value;
+  const output: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    const bulkyImage = (key === 'generated_image' || key === 'imageUrl' || key === 'reference_image') && typeof entry === 'string' && entry.startsWith('data:');
+    output[key] = bulkyImage ? null : dropImageFields(entry);
+  }
+  return output;
+};
+
+const dropOlderImages = (value: unknown): unknown => (
+  Array.isArray(value) ? value.map((item, index) => (index === 0 ? item : dropImageFields(item))) : dropImageFields(value)
+);
+
+const safeSetJson = (key: string, value: unknown): void => {
+  const attempts = [value, dropOlderImages(value), dropImageFields(value)];
+  for (const attempt of attempts) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(attempt));
+      return;
+    } catch {
+      /* try a smaller snapshot */
+    }
+  }
+  throw new Error('This browser is out of space for saved commissions. Use Clear Session in the menu, then try again.');
+};
 
 export const dispatchNewLead = (leadData: LeadInput): Lead => {
   const lead: Lead = {
@@ -196,24 +224,60 @@ export const dispatchNewLead = (leadData: LeadInput): Lead => {
   };
   const leads = readAllLeads().filter((item) => item.id !== lead.id);
   leads.unshift(lead);
-  const serialized = JSON.stringify(leads);
-  window.localStorage.setItem(allLeadsStorageKey, serialized);
-  window.localStorage.setItem(legacyLeadsStorageKey, serialized);
-  window.localStorage.setItem(`jewelr_lead_${lead.id}`, JSON.stringify(lead));
+  safeSetJson(allLeadsStorageKey, leads);
+  safeSetJson(legacyLeadsStorageKey, leads);
+  safeSetJson(`jewelr_lead_${lead.id}`, lead);
   window.localStorage.setItem(activeIdStorageKey, lead.id);
-  window.localStorage.setItem(commissionStorageKey, JSON.stringify(lead.commission));
+  safeSetJson(commissionStorageKey, lead.commission);
   notifyLeadsChanged();
   return lead;
 };
 
 export const updateLead = (lead: Lead): void => {
   const leads = readAllLeads().map((item) => item.id === lead.id ? lead : item);
-  const serialized = JSON.stringify(leads);
-  window.localStorage.setItem(allLeadsStorageKey, serialized);
-  window.localStorage.setItem(legacyLeadsStorageKey, serialized);
-  window.localStorage.setItem(`jewelr_lead_${lead.id}`, JSON.stringify(lead));
+  safeSetJson(allLeadsStorageKey, leads);
+  safeSetJson(legacyLeadsStorageKey, leads);
+  safeSetJson(`jewelr_lead_${lead.id}`, lead);
   writeLocalCommission(lead.commission);
   notifyLeadsChanged();
+};
+
+const preserveLocalMedia = (incoming: Commission, existing: Commission | null): Commission => ({
+  ...incoming,
+  generated_image: incoming.generated_image ?? existing?.generated_image ?? null,
+  reference_image: incoming.reference_image ?? existing?.reference_image ?? null,
+  cad_blueprint_image: incoming.cad_blueprint_image ?? existing?.cad_blueprint_image ?? null,
+  deposit_paid_timestamp: incoming.deposit_paid_timestamp ?? existing?.deposit_paid_timestamp ?? null,
+});
+
+export const mergeRemoteCommissions = (incoming: Commission[]): boolean => {
+  if (incoming.length === 0) return false;
+  const leads = readAllLeads();
+  const byId = new Map(leads.map((lead) => [lead.id, lead]));
+  let changed = false;
+  for (const commission of incoming) {
+    const existingLead = byId.get(commission.commission_id) ?? null;
+    const existing = existingLead ? leadToCommission(existingLead) : readCommissionById(commission.commission_id);
+    if (existing && !isNewerCommission(commission, existing)) continue;
+    const merged = preserveLocalMedia(commission, existing);
+    byId.set(merged.commission_id, { ...commissionToLead(merged), id: merged.commission_id, timestamp: existingLead?.timestamp ?? merged.created_at });
+    changed = true;
+  }
+  if (!changed) return false;
+  const nextLeads = Array.from(byId.values()).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  const activeId = window.localStorage.getItem(activeIdStorageKey);
+  const activeRaw = window.localStorage.getItem(commissionStorageKey);
+  safeSetJson(allLeadsStorageKey, nextLeads);
+  safeSetJson(legacyLeadsStorageKey, nextLeads);
+  const commissions = nextLeads.map((lead) => lead.commission);
+  safeSetJson(commissionsStorageKey, commissions);
+  if (activeId) window.localStorage.setItem(activeIdStorageKey, activeId);
+  if (activeRaw) {
+    try { window.localStorage.setItem(commissionStorageKey, activeRaw); } catch { /* the list copy is enough */ }
+  }
+  notifyLeadsChanged();
+  window.dispatchEvent(new Event(commissionUpdatedEvent));
+  return true;
 };
 
 export const subscribeToLeads = (listener: () => void): (() => void) => {
@@ -226,7 +290,6 @@ export const subscribeToLeads = (listener: () => void): (() => void) => {
 export const isQuoteReceived = (status: CommissionStatus | LeadStatus): boolean => status === 'quote_received' || status === 'quote_sent' || status === 'quote_ready';
 
 export const commissionToLead = (commission: Commission): Lead => {
-  const linesTotal = commission.estimate.metalRetail + commission.estimate.stoneRetail + commission.estimate.cadFee + commission.estimate.benchLabor + commission.estimate.settingFee + commission.estimate.sculpturalFee + commission.estimate.accentStoneFee;
   return {
     id: commission.commission_id,
     timestamp: commission.created_at,
@@ -238,7 +301,7 @@ export const commissionToLead = (commission: Commission): Lead => {
     imageUrl: commission.generated_image,
     cadBlueprintUrl: commission.cad_blueprint_image,
     specs: { category: commission.category, metal: commission.configuration.metal.label, stone: commission.configuration.stoneType, cut: commission.configuration.shape, carat: commission.configuration.carat, notes: commission.prompt },
-    breakdown: { metalCost: commission.estimate.metalRetail, stoneCost: commission.estimate.stoneRetail, cadFee: commission.estimate.cadFee, benchLabor: commission.estimate.benchLabor + commission.estimate.settingFee, sculpturalFee: commission.estimate.sculpturalFee + commission.estimate.accentStoneFee, totalRetail: linesTotal },
+    breakdown: { metalCost: commission.estimate.metalRetail, stoneCost: commission.estimate.stoneRetail, cadFee: commission.estimate.cadFee, benchLabor: commission.estimate.benchLabor + commission.estimate.settingFee, sculpturalFee: commission.estimate.sculpturalFee + commission.estimate.accentStoneFee + (commission.estimate.noteSpecifiedAccentFee ?? 0), totalRetail: commission.estimate.total },
     jewelerNetQuote: commission.bench_amount,
     availableSlots: commission.consultation_windows,
     commission,
