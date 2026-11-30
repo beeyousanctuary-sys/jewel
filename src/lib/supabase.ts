@@ -6,9 +6,10 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? '';
 const hasUrl = /^https?:\/\/\S+$/i.test(supabaseUrl);
 
 /**
- * True when both public Supabase settings are present.
- * The anon key is safe to ship only when Row Level Security actually restricts it.
- * The migrations in this repo currently allow anonymous read/write on bespoke_leads.
+ * True when the public Supabase URL and anon key are present.
+ * The anon key is safe to ship only after the lock-down migration is applied.
+ * It can insert a fresh brief and call the client follow-up functions.
+ * It cannot read the brief table.
  */
 export const isSupabaseConfigured = hasUrl && supabaseAnonKey.length > 0;
 
@@ -17,9 +18,9 @@ const createOptionalClient = (): SupabaseClient | null => {
   try {
     return createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
       },
     });
   } catch {

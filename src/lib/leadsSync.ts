@@ -93,7 +93,10 @@ const asWindows = (value: unknown): ConsultationWindow[] => {
   });
 };
 
-export const commissionToLeadRow = (commission: Commission) => ({
+export const isBriefUuid = (value: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
+/** A fresh brief only. Quote, deposit, and jeweler fields are forced empty so the insert matches RLS. */
+export const freshBriefRow = (commission: Commission) => ({
   id: commission.id,
   commission_id: commission.commission_id,
   client_name: commission.client_name,
@@ -107,21 +110,33 @@ export const commissionToLeadRow = (commission: Commission) => ({
   render_label: commission.render_label,
   generated_image: clipImage(commission.generated_image),
   reference_image: clipImage(commission.reference_image),
+  status: 'awaiting_review',
+  bench_notes: '',
+  bench_amount: null,
+  platform_fee: null,
+  total_quote: null,
+  consultation_windows: [],
+  selected_window: null,
+  deposit_status: 'awaiting_deposit',
+  deposit_amount: 0,
+  production_ledger_amount: 0,
+  jeweler_name: null,
+  jeweler_craftsman: null,
+  jeweler_address: null,
+  jeweler_phone: null,
+});
+
+const quoteFields = (commission: Commission) => ({
   status: commission.status,
   bench_notes: commission.bench_notes,
   bench_amount: commission.bench_amount,
   platform_fee: commission.platform_fee,
   total_quote: commission.total_quote,
   consultation_windows: commission.consultation_windows,
-  selected_window: commission.selected_window,
-  deposit_status: commission.deposit_status,
-  deposit_amount: commission.deposit_amount,
-  production_ledger_amount: commission.production_ledger_amount,
   jeweler_name: commission.jeweler_name,
   jeweler_craftsman: commission.jeweler_craftsman,
   jeweler_address: commission.jeweler_address,
   jeweler_phone: commission.jeweler_phone,
-  created_at: commission.created_at,
   updated_at: commission.updated_at,
 });
 
@@ -168,18 +183,69 @@ export const rowToCommission = (row: LeadRow): Commission | null => {
   };
 };
 
-export const syncCommission = async (commission: Commission): Promise<SyncResult> => {
+const skipped = { ok: false as const, skipped: true, reason: 'Supabase is not configured. This brief stays in this browser.' };
+
+const rpcError = (error: { message: string }): string => error.message.replace(/^.*?:\s*/, '');
+
+export const submitBrief = async (commission: Commission): Promise<SyncResult> => {
   const client = getSupabase();
-  if (!client || !isSupabaseConfigured) {
-    return { ok: false, skipped: true, reason: 'Supabase is not configured. This brief stays in this browser.' };
-  }
-  const row = commissionToLeadRow(commission);
+  if (!client || !isSupabaseConfigured) return skipped;
+  const row = freshBriefRow(commission);
   const imageDropped = (Boolean(commission.generated_image) && !row.generated_image)
     || (Boolean(commission.reference_image) && !row.reference_image);
-  const { error } = await client.from('bespoke_leads').upsert(row, { onConflict: 'id' });
-  if (error) return { ok: false, reason: `The atelier network could not store this brief. ${error.message}` };
-  if (imageDropped) return { ok: true, warning: 'The brief was synced. Its image was kept on this device because it was too large to upload.' };
+  const { error } = await client.from('bespoke_leads').insert(row);
+  if (error) return { ok: false, reason: `The brief was not sent. ${error.message}` };
+  if (imageDropped) return { ok: true, warning: 'The brief was sent. Its image stayed on this device because it was too large to upload.' };
   return { ok: true };
+};
+
+export const updateBriefAsPartner = async (commission: Commission): Promise<SyncResult> => {
+  const client = getSupabase();
+  if (!client || !isSupabaseConfigured) return skipped;
+  const { data, error } = await client.from('bespoke_leads').update(quoteFields(commission)).eq('id', commission.id).select('id');
+  if (error) return { ok: false, reason: `The quote was not saved to the atelier network. ${error.message}` };
+  if (!data?.length) return { ok: false, reason: 'Sign in as a partner before sending a quote. The network did not keep this change.' };
+  return { ok: true };
+};
+
+export type BriefResult = { ok: true; commission: Commission } | { ok: false; reason: string; skipped?: boolean };
+
+const briefFromRpc = (data: unknown): BriefResult => {
+  const commission = rowToCommission(data as LeadRow);
+  if (!commission) return { ok: false, reason: 'The brief came back in a shape this studio could not read.' };
+  return { ok: true, commission };
+};
+
+export const fetchOwnBrief = async (id: string): Promise<BriefResult> => {
+  const client = getSupabase();
+  if (!client || !isSupabaseConfigured) return { ...skipped, reason: skipped.reason };
+  const { data, error } = await client.rpc('client_get_brief', { p_id: id });
+  if (error) return { ok: false, reason: rpcError(error) };
+  return briefFromRpc(data);
+};
+
+export const declineOwnQuote = async (id: string): Promise<BriefResult> => {
+  const client = getSupabase();
+  if (!client || !isSupabaseConfigured) return { ...skipped, reason: skipped.reason };
+  const { data, error } = await client.rpc('client_decline_quote', { p_id: id });
+  if (error) return { ok: false, reason: rpcError(error) };
+  return briefFromRpc(data);
+};
+
+export const selectOwnWindow = async (id: string, windowId: string): Promise<BriefResult> => {
+  const client = getSupabase();
+  if (!client || !isSupabaseConfigured) return { ...skipped, reason: skipped.reason };
+  const { data, error } = await client.rpc('client_select_window', { p_id: id, p_window_id: windowId });
+  if (error) return { ok: false, reason: rpcError(error) };
+  return briefFromRpc(data);
+};
+
+export const recordOwnDeposit = async (id: string, windowId: string): Promise<BriefResult> => {
+  const client = getSupabase();
+  if (!client || !isSupabaseConfigured) return { ...skipped, reason: skipped.reason };
+  const { data, error } = await client.rpc('client_record_deposit', { p_id: id, p_window_id: windowId });
+  if (error) return { ok: false, reason: rpcError(error) };
+  return briefFromRpc(data);
 };
 
 export const fetchRemoteCommissions = async (): Promise<Commission[] | null> => {
@@ -197,7 +263,7 @@ export const subscribeRemoteCommissions = (onChange: () => void): (() => void) =
   const client = getSupabase();
   if (!client) return () => undefined;
   const channel = client
-    .channel('bespoke-leads')
+    .channel('bespoke-leads-partners')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'bespoke_leads' }, () => onChange())
     .subscribe();
   return () => { void client.removeChannel(channel); };
