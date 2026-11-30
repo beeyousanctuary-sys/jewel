@@ -84,6 +84,8 @@ export type Estimate = {
   parsedTextFeatures: ParsedTextFeatures;
   chainWeight: number;
   chainAssemblyFee: number;
+  /** Portion of `metalRetail` that is the added chain. The total already includes it. */
+  chainRetail: number;
   repeatingBracelet: RepeatingBraceletAdjustment;
 };
 
@@ -123,6 +125,14 @@ export const quoteSettlement = (preTaxQuote: number): QuoteSettlement => {
   const depositPst = Math.round(depositPreTax * BC_PST_RATE);
   const dueNow = depositPreTax + depositGst + depositPst;
   return { quote, gst, pst, totalWithTax, depositPreTax, depositGst, depositPst, dueNow, balanceDue: totalWithTax - dueNow };
+};
+
+/** One indicative range for the studio tier, the ledger, and the concept results. */
+export const indicativeTotals = (estimate: Pick<Estimate, 'total' | 'totalWithTax' | 'maxEstimate'>) => {
+  const low = estimate.totalWithTax;
+  const high = quoteSettlement(estimate.maxEstimate).totalWithTax;
+  const deposit = quoteSettlement(estimate.total).dueNow;
+  return { low, high, deposit };
 };
 
 const stoneConfig: Record<string, { oneCaratCad: number; category: 'semi-precious' | 'lab' | 'natural' | 'precious-color' | 'none' }> = {
@@ -537,6 +547,7 @@ type LineItems = {
   parsedTextFeatures: ParsedTextFeatures;
   chainWeight: number;
   chainAssemblyFee: number;
+  chainRetail: number;
   repeatingBracelet: RepeatingBraceletAdjustment;
 };
 
@@ -581,6 +592,8 @@ const computeLineItems = (input: PricingInput): LineItems => {
   const castingAllowance = input.metal.family === 'Silver' ? 40 : input.metal.family === 'Platinum' ? 240 : 175;
   const metalCost = Math.round(materialCost);
   const metalRetail = Math.round(materialCost * input.metal.metalMarkup + castingAllowance);
+  const chainMaterial = chainWeight * purity * spotCadPerGram(input.metal);
+  const chainRetail = chainWeight > 0 ? Math.round(chainMaterial * input.metal.metalMarkup) : 0;
 
   const caratIsAccentPave = input.carat === 'Accent Pavé Only';
   const arrangement = input.gemstoneArrangement ?? 'center-and-accents';
@@ -645,6 +658,7 @@ const computeLineItems = (input: PricingInput): LineItems => {
     parsedTextFeatures,
     chainWeight,
     chainAssemblyFee,
+    chainRetail,
     repeatingBracelet,
   };
 };
@@ -707,6 +721,7 @@ export const calculateEstimateForStudy = (input: PricingInput, studyIndex: numbe
     parsedTextFeatures: items.parsedTextFeatures,
     chainWeight: items.chainWeight,
     chainAssemblyFee: items.chainAssemblyFee,
+    chainRetail: items.chainRetail,
     repeatingBracelet: items.repeatingBracelet,
   };
 };

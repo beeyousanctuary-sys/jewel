@@ -1,5 +1,6 @@
 import type { PricingInput } from '@/utils/pricing';
 import { accentStoneSizeOptions, isNoStone, resolveAccentVariety } from '@/utils/pricing';
+import { settingLabel } from '@/utils/pieceCopy';
 
 export type StrictPromptInput = PricingInput & {
   size: string;
@@ -30,9 +31,10 @@ export const compileStrictJewelryPrompt = (selection: StrictPromptInput): Compil
         ? `bracelet sized for a ${selection.size} wrist`
         : `ring in US size ${selection.size}, ${selection.ringStyle === 'heavy' ? `heavy sculptural signet with a ${selection.backConstruction ?? 'hollow'} back` : 'delicate band'}`;
 
+  const setting = settingLabel(selection);
   const centerLine = centerPresent
-    ? `Center stone: exactly one ${selection.carat} ${selection.shape} ${selection.stoneType}.`
-    : 'Center stone: none. Do not add a solitaire, focal gem, or center setting.';
+    ? `Center stone: exactly one ${selection.carat} ${selection.shape} ${selection.stoneType}, in a ${setting.toLowerCase()}.`
+    : `Center stone: none. ${setting}. Do not add a solitaire, focal gem, or center setting.`;
   const accentLine = accentCount > 0 && accent
     ? `Accent stones: exactly ${accentCount} ${accentSizeLabel(accent.size)} ${accent.cut} ${accentType}, placed at ${accent.placement}.`
     : 'Accent stones: none. No side stones, pavé, halo, or melee.';
@@ -47,6 +49,7 @@ export const compileStrictJewelryPrompt = (selection: StrictPromptInput): Compil
     `Photograph one finished, wearable ${selection.category} and nothing else.`,
     `Metal: solid ${selection.metal.label}. The metal color must read as that alloy.`,
     `Scale and construction: ${scale}.`,
+    `Setting: ${setting}. Use this setting and no other.`,
     centerLine,
     accentLine,
     `Count check: exactly ${totalStoneCount} visible gemstone${totalStoneCount === 1 ? '' : 's'} in the whole frame.`,
@@ -62,6 +65,7 @@ export const compileStrictJewelryPrompt = (selection: StrictPromptInput): Compil
     'wrong gemstone count',
     'extra jewelry',
     centerPresent ? '' : 'center stone, solitaire',
+    setting === 'Prong setting' ? 'bezel setting, flush setting' : 'prong setting, claw setting',
     accentCount === 0 ? 'pavé, halo, side stones, melee' : '',
     selection.motif?.trim() ? '' : 'animal, creature, skull, face',
     'text, watermark, logo, hands, fingers, mannequin, collage',

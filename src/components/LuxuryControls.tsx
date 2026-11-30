@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
+import { FacetedCut, FacetedGem, PolishedMetal } from '@/components/GemVisuals';
 
 export type DropdownOption = { value: string; label: string; disabled?: boolean };
 
@@ -44,68 +45,22 @@ export function LuxuryDropdown({ label, value, onChange, options, renderSwatch }
   );
 }
 
-const metalSwatchColors: Record<string, string> = {
-  '925 Sterling Silver': '#c0c0c8',
-  '10k Yellow Gold': '#d4b96a',
-  '10k White Gold': '#d8d8e0',
-  '14k Yellow Gold': '#e5c158',
-  '14k White Gold': '#dcdce6',
-  '14k Rose Gold': '#e1b4a4',
-  '18k Yellow Gold': '#f0d080',
-  '950 Platinum': '#b8b8c4',
-};
-
 export function MetalSwatch({ label }: { label: string }) {
-  const color = metalSwatchColors[label] ?? '#c0c0c8';
-  return <span className="inline-block h-5 w-5 shrink-0 rounded-full border border-white/20" style={{ background: `radial-gradient(circle at 35% 30%, ${color}, ${color}dd 60%, ${color}99)` }} />;
+  return <PolishedMetal label={label} />;
 }
 
-const stoneSwatchColors: Record<string, string> = {
-  'None (Solid Metalwork / No Gemstones)': '#3a3a3a',
-  'None (Pure Sculptural Metalwork)': '#3a3a3a',
-  'Lab-Grown Diamond': '#f0f0f5',
-  'Natural Mined Diamond': '#f5f5fa',
-  'Royal Ceylon Sapphire': '#2557b8',
-  'Colombian Emerald': '#1c8c56',
-  'Moissanite': '#e8e8f0',
-  'Black Onyx': '#1a1a1a',
-  'Pigeon Blood Ruby': '#c01a2e',
-};
-
-export function StoneSwatch({ label }: { label: string }) {
-  const color = stoneSwatchColors[label] ?? '#3a3a3a';
-  const isSparkly = label.includes('Diamond') || label.includes('Moissanite');
-  return <span className="inline-block h-5 w-5 shrink-0" style={{ background: isSparkly ? `radial-gradient(circle at 30% 25%, #ffffff, ${color} 50%, ${color}cc)` : `radial-gradient(circle at 35% 30%, ${color}, ${color}bb 60%, ${color}88)`, clipPath: 'polygon(50% 0%, 100% 38%, 82% 100%, 18% 100%, 0% 38%)', border: 'none' }} />;
+export function StoneSwatch({ label, tone }: { label: string; tone?: string }) {
+  return <FacetedGem label={label} tone={tone} />;
 }
 
-export function ShapeSilhouette({ shape, active }: { shape: string; active: boolean }) {
-  const stroke = active ? '#e5c158' : '#a8a29e';
-  const sw = 1.5;
-  const common = { fill: 'none', stroke, strokeWidth: sw };
-  const shapes: Record<string, React.ReactNode> = {
-    'Round Brilliant': <circle cx="20" cy="20" r="13" {...common} />,
-    'Oval': <ellipse cx="20" cy="20" rx="13" ry="9" {...common} />,
-    'Emerald Cut': <path d="M10 12 L30 12 L33 15 L33 25 L30 28 L10 28 L7 25 L7 15 Z" {...common} />,
-    'Pear': <path d="M20 6 C27 10 28 20 24 27 C22 30 18 30 16 27 C12 20 13 10 20 6 Z" {...common} />,
-    'Cushion': <path d="M12 9 C16 7 24 7 28 9 C30 13 30 27 28 31 C24 33 16 33 12 31 C10 27 10 13 12 9 Z" {...common} />,
-    'Marquise': <path d="M20 6 C28 14 28 26 20 34 C12 26 12 14 20 6 Z" {...common} />,
-    'Princess': <path d="M8 8 L32 8 L32 32 L8 32 Z" {...common} />,
-  };
-  return (
-    <svg viewBox="0 0 40 40" className="mx-auto h-9 w-9">
-      {shapes[shape] ?? <circle cx="20" cy="20" r="13" {...common} />}
-    </svg>
-  );
-}
-
-export function ShapeGrid({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: string[] }) {
+export function ShapeGrid({ value, onChange, options, stone }: { value: string; onChange: (value: string) => void; options: string[]; stone?: string }) {
   return (
     <div>
       <span className="eyebrow mb-2.5 block">Cut / shape</span>
       <div className="grid grid-cols-3 gap-2">
         {options.map((shape) => (
           <button key={shape} type="button" aria-pressed={value === shape} onClick={() => onChange(shape)} className={`flex min-w-0 flex-col items-center gap-1.5 rounded-lg border p-2.5 transition ${value === shape ? 'border-amber-300/50 bg-amber-300/[.06]' : 'border-zinc-800 hover:border-amber-400/25'}`}>
-            <ShapeSilhouette shape={shape} active={value === shape} />
+            <FacetedCut shape={shape} stone={stone} active={value === shape} />
             <span className={`text-center text-[8.5px] font-medium uppercase leading-tight tracking-wider ${value === shape ? 'text-amber-200' : 'text-stone-500'}`}>{shape}</span>
           </button>
         ))}
@@ -137,7 +92,7 @@ export function GemstoneArrangementSelector({ value, onChange }: { value: Gemsto
   );
 }
 
-export function FloatingLedger({ price, config }: { price: number; config: { metal: { label: string }; stoneType: string; carat: string; shape: string; size: string; chainLength: string; category: string } }) {
+export function FloatingLedger({ low, high, config }: { low: number; high: number; config: { metal: { label: string }; stoneType: string; carat: string; shape: string; size: string; chainLength: string; category: string } }) {
   const metalShort = config.metal.label.replace('k ', 'k ').split(' ').slice(-2).join(' ');
   const sizeDisplay = config.category === 'Chain Only' ? config.chainLength : config.size;
   const chips = [metalShort, `${config.carat} ${config.shape}`, sizeDisplay].filter(Boolean);
@@ -145,8 +100,8 @@ export function FloatingLedger({ price, config }: { price: number; config: { met
     <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#c5a059]/20 bg-[#0a0a0b]/95 px-4 py-2.5 backdrop-blur-xl">
       <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[9px] uppercase tracking-[.14em] text-stone-500">Total with BC tax</span>
-          <span key={price} className="mono text-sm font-medium text-amber-200 tabular-nums" style={{ animation: 'breathe 1.2s ease-in-out 1' }}>${new Intl.NumberFormat('en-CA', { maximumFractionDigits: 0 }).format(price)} CAD</span>
+          <span className="truncate text-[9px] uppercase tracking-[.14em] text-stone-500">Indicative total</span>
+          <span key={`${low}-${high}`} className="mono text-sm font-medium text-amber-200 tabular-nums" style={{ animation: 'breathe 1.2s ease-in-out 1' }}>${new Intl.NumberFormat('en-CA', { maximumFractionDigits: 0 }).format(low)}–${new Intl.NumberFormat('en-CA', { maximumFractionDigits: 0 }).format(high)}</span>
         </div>
         <div className="hidden flex-wrap items-center justify-end gap-1.5 sm:flex">
           {chips.map((chip, i) => (
